@@ -101,6 +101,14 @@ def remaining(limit):
     return min(limit, left)
 
 
+def retry_delay(seconds):
+    """Avoid starting a retry that cannot fit in the job budget."""
+    seconds = max(0, seconds)
+    if remaining(seconds + 1) <= seconds:
+        raise UserError("Processing time limit reached.")
+    time.sleep(seconds)
+
+
 class UserError(Exception):
     """A failure whose message is safe and useful to return to the caller."""
 
@@ -412,7 +420,7 @@ def _ytdl(target: str, opts: dict, tag: str, download: bool = False,
 
     A TikTok link refused with a 403 is extracted again (a fresh signed link), up to
     TIKTOK_LINK_ATTEMPTS tries. setup(ydl) runs on each new YoutubeDL before it starts."""
-    opts = {**opts, "socket_timeout": remaining(min(30, DOWNLOAD_TIMEOUT_S))}
+    opts = dict(opts)
     if download:
         limit = min(opts.get("max_filesize", float("inf")), DOWNLOAD_MAX_MB * 1024**2)
         opts.update(max_filesize=limit, progress_hooks=[_download_guard(limit)])
@@ -421,21 +429,23 @@ def _ytdl(target: str, opts: dict, tag: str, download: bool = False,
     try:
         for i, jar in enumerate(jars):
             for attempt in range(1, TIKTOK_LINK_ATTEMPTS + 1):
-                remaining(DOWNLOAD_TIMEOUT_S)
+                opts["socket_timeout"] = remaining(min(30, DOWNLOAD_TIMEOUT_S))
                 logger = _QuietLogger()
                 run = {**opts, "logger": logger, **({"cookiefile": jar, "cachedir": False} if jar else {})}
                 try:
                     with yt_dlp.YoutubeDL(run) as ydl:
                         if setup:
                             setup(ydl)
-                        return ydl.extract_info(target, download=download)
+                        result = ydl.extract_info(target, download=download)
+                        remaining(JOB_TIMEOUT_S)
+                        return result
                 except UserError:
                     raise
                 except Exception as exc:
                     if attempt < TIKTOK_LINK_ATTEMPTS and _refused_link(exc, target):
                         step(tag, "TikTok refused the download link, retrying with a fresh one",
                              f" ({str(exc)[:200]})")
-                        time.sleep(TIKTOK_RETRY_PAUSE_S)
+                        retry_delay(TIKTOK_RETRY_PAUSE_S)
                         continue
                     if i == len(jars) - 1:
                         raise _failure(exc, target, bool(jar), logger.stale_cookies) from exc
@@ -1408,6 +1418,7 @@ def _fetch_slide(urls: list[str], path: str) -> Optional[str]:
                     continue
                 size, chunks = 0, []
                 for chunk in resp.iter_content(64 * 1024):
+                    remaining(10)
                     size += len(chunk)
                     if size > cap:
                         raise UserError(f"A slide is over the {SLIDE_MAX_MB:.0f} MB limit.")

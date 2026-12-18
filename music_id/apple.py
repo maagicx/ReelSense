@@ -7,6 +7,8 @@ from typing import Optional
 
 import requests
 
+from media import remaining
+
 from music_id import spotify
 
 SEARCH_URL = "https://itunes.apple.com/search"
@@ -17,7 +19,7 @@ log = logging.getLogger("transcribe-mcp")
 
 
 def _search(term: str, limit: int) -> list[dict]:
-    resp = requests.get(SEARCH_URL, timeout=15, params={
+    resp = requests.get(SEARCH_URL, timeout=remaining(15), params={
         "term": term, "media": "music", "entity": "song", "limit": limit, "country": COUNTRY})
     if not resp.ok:
         log.warning(f"[music] Apple search HTTP {resp.status_code}")

@@ -15,3 +15,10 @@
 !.env.example
 !docker-compose.yml
 !Dockerfile
+
+!release.ps1
+!extractor.approved.lock
+!.gitignore
+cookies.txt
+cookies.auth.txt
+!.dockerignore

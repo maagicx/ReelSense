@@ -26,9 +26,9 @@ class Limits(unittest.TestCase):
 
     def test_launchers(self):
         for script in ("run.bat", "update.bat"):
-            self.assertIn("docker run -d %RS_LIMITS%", Path(script).read_text())
+            self.assertIn("release.ps1", Path(script).read_text())
         for key in ("RS_CPUS", "RS_MEMORY", "RS_PIDS", "RS_SCRATCH"):
-            for file in ("limits.bat", "docker-compose.yml", ".env.example"):
+            for file in ("release.ps1", "docker-compose.yml", ".env.example"):
                 self.assertIn(key, Path(file).read_text())
 
 
@@ -153,23 +153,25 @@ class Logging(unittest.TestCase):
             self.assertNotIn(marker, access.pseudonym())
 
     def test_rotation(self):
-        for file in ("limits.bat", "docker-compose.yml"):
+        for file in ("release.ps1", "docker-compose.yml"):
             for key in ("max-size", "max-file"):
                 self.assertIn(key, Path(file).read_text())
 
 
 class Deployment(unittest.TestCase):
     def test_candidate(self):
-        script = Path("update.bat").read_text()
-        steps = ["docker tag reelsense-server reelsense-server:prev", "-t reelsense-server:candidate .",
-                 "docker tag reelsense-server:candidate reelsense-server", "call :restart_container",
-                 "sh /app/smoke.sh", "docker tag reelsense-server:prev reelsense-server"]
+        script = Path("release.ps1").read_text()
+        steps = ["$previous = Invoke-Engine container inspect", "Invoke-Engine tag $previous $recovery",
+                 "Invoke-Engine @probe", "Invoke-Engine @create", "Invoke-Engine stop $old",
+                 "Wait-Healthy $new", "sh /app/smoke.sh", "Publish-Extractor $manifest",
+                 "Wait-Healthy $old $previous"]
         offsets = [script.index(step) for step in steps]
         self.assertEqual(offsets, sorted(offsets))
         docker = Path("Dockerfile").read_text()
         self.assertIn("--network=none", docker)
         self.assertIn("pip check", docker)
-        self.assertIn("-r extractor.lock", docker)
+        self.assertIn("lock=extractor.lock", docker)
+        self.assertIn("lock=extractor.approved.lock", docker)
         self.assertTrue(all("==" in line for line in Path("extractor.lock").read_text().splitlines()))
 
     def test_branch_and_data(self):
@@ -178,8 +180,11 @@ class Deployment(unittest.TestCase):
             self.assertNotIn(" main", script)
             self.assertNotIn("volume rm", script)
         self.assertIn("refs/heads/%%b", Path("deploy.bat").read_text())
-        self.assertIn("transcribe-mcp-data:/data", Path("update.bat").read_text())
-        self.assertIn("set VOLUME=transcribe-mcp-data", Path("run.bat").read_text())
+        script = Path("release.ps1").read_text()
+        self.assertIn("'transcribe-mcp-data'", script)
+        self.assertIn("'transcribe-mcp-auth-data'", script)
+        self.assertIn("${volume}:/data", script)
+        self.assertIn("'cookies.auth.txt'", script)
 
 
 class Workload(unittest.IsolatedAsyncioTestCase):

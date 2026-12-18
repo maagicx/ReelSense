@@ -5,7 +5,7 @@ from typing import Optional
 
 import requests
 
-from media import UserError, clip, remaining
+from media import UserError, clip, remaining, retry_delay
 
 API_URL = "https://api.deepgram.com/v1/listen"
 API_KEY = os.environ.get("DEEPGRAM_API_KEY", "")
@@ -48,7 +48,7 @@ def transcribe(path: str, language: Optional[str] = None) -> dict:
         if resp is not None and resp.status_code < 500 and resp.status_code != 429:
             break
         if attempt < ATTEMPTS - 1:
-            time.sleep(2 ** (attempt + 1))
+            retry_delay(2 ** (attempt + 1))
 
     if resp is None:
         raise UserError("Transcription service unreachable. Try again shortly.")

@@ -3,12 +3,11 @@ the enterprise endpoint for whole files (1 request per 12 s of audio scanned).""
 import logging
 import math
 import os
-import time
 from typing import Optional
 
 import requests
 
-from media import UserError, parse_time, remaining
+from media import UserError, parse_time, remaining, retry_delay
 from music_id import Track
 
 name = "audd"
@@ -56,7 +55,7 @@ def _post(url: str, path: str, data: dict, timeout: int):
         if resp is not None and resp.status_code < 500 and resp.status_code != 429:
             break
         if attempt < ATTEMPTS - 1:
-            time.sleep(2 ** (attempt + 1))
+            retry_delay(2 ** (attempt + 1))
     if resp is None:
         raise UserError("Music recognition service (AudD) unreachable. Try again shortly.")
     if not resp.ok:

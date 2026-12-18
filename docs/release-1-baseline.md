@@ -52,6 +52,22 @@ Checked the suite in a filtered copy of the build context with Python socket and
 - `tests/contracts.py`, `tests/contracts.json`, `tests/test_contracts.py`, `tests/test_cache_maintenance.py` and `tests/test_release.py` add offline coverage. Cookie, progress, listing, TikTok photo and slide, and URL guard tests cover changed behaviour.
 - `README.md`, `.env.example`, this report and the operator checklist document defaults, migration and residual risk.
 
+## Independent review follow-up to c612ca1
+
+The original Windows deployment saved a mutable tag and removed the old container before reading resource overrides. It lacked automatic deploy rollback, shared cookies with auth staging, and lost refresh pins at the next normal build. The existing update health and live extraction checks were retained. This table supersedes the earlier Windows launcher inventory and acceptance results.
+
+| Review | Implemented and verified offline | Pending runtime evidence |
+|---|---|---|
+| REV-01 | release.ps1 replaces duplicated cutover logic and limits.bat. Actual container image ID, independent recovery tag and retained original container. Simulated health, identity and smoke failures restore the intended image. | Rehearse on an isolated Docker engine with disposable OAuth state. |
+| REV-02 | Docker readiness, expected volume, image and offline app checks plus candidate creation precede service stop. Mock failures leave the service running. | Port binding, real identity provider and Docker Desktop runtime. |
+| REV-03 | Production cookies.txt and staging cookies.auth.txt are separate. Mocked missing staging file forces anonymous mode. Ignore rules updated. | Inspect real mounts and owner grants. |
+| REV-04 | Typed Windows checks reject malformed or duplicate RS_ settings and invalid scratch/memory combinations before stop. | Confirm effective Docker quotas. Direct Compose requires separate operator validation. |
+| REV-05 | Documented two-job memory estimate, tmpfs overlap, failure injection and load procedure. | Measure actual host and VM headroom. |
+| REV-06 | Successful refresh promotes local pins after smoke. Repeated replacement, failure retention and downgrade refusal tested. | Compare a rebuilt image with a successful live candidate. |
+| REV-07 | Remaining budgets cover retry delays, renewed extractor sockets, late results, slide chunks and music lookups. | Blocking calls and descendant processes remain cooperative. |
+
+All 155 Python tests passed, up from 148. The separate Windows PowerShell 5.1 mock harness also passed. No Docker service or production provider was exercised for this follow-up.
+
 ## Later work validated against discovery
 
 A and B overlap existing timed speaker segments, chapters, metadata, keyword and optional semantic matching in find_on_screen. No dedicated transcript search, export, comparisons or evidence tool is registered. C already has frame grabs, photo slides and fallback sampling, without OCR, scene or QR processing. D has health, help and per-user usage but no administrator dashboard. E has temporary caches only. F has single-job polling without a batch, list, retry or cancellation API. G uses Deepgram directly with no local provider. Keep the proposed module split and storage changes deferred. No scale evidence calls for a database change.

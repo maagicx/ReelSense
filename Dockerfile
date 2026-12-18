@@ -17,15 +17,16 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Normal builds use the recorded extractor. Only explicit refreshes resolve a candidate.
-COPY extractor.lock .
+COPY extractor*.lock ./
 ARG YTDLP_BUILD=0
 RUN if [ "$YTDLP_BUILD" = 0 ]; then \
-        pip install --no-cache-dir -c requirements.txt -r extractor.lock; \
+        lock=extractor.lock; if [ -f extractor.approved.lock ]; then lock=extractor.approved.lock; fi; \
+        test -s "$lock" && pip install --no-cache-dir -c requirements.txt -r "$lock"; \
     else \
         pip install --no-cache-dir -c requirements.txt --pre "yt-dlp[default,curl-cffi]"; \
     fi && pip check && pip freeze > /app/resolved.txt
 
-COPY server.py access.py admission.py cache_maintenance.py media.py deepgram.py consent_page.py signin.py pipeline.py transcript_cache.py on_screen.py embeddings.py ./
+COPY preflight.py server.py access.py admission.py cache_maintenance.py media.py deepgram.py consent_page.py signin.py pipeline.py transcript_cache.py on_screen.py embeddings.py ./
 COPY music_id/ ./music_id/
 COPY static/ ./static/
 COPY entrypoint.sh /entrypoint.sh

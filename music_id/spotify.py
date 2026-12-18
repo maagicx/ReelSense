@@ -12,6 +12,8 @@ from typing import Optional
 
 import requests
 
+from media import remaining, retry_delay
+
 CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
 TOKEN_URL = "https://accounts.spotify.com/api/token"
@@ -34,18 +36,18 @@ def _request(method: str, url: str, **kw) -> requests.Response:
     sends ~20 searches in a row, and one hiccup shouldn't cost a track its link."""
     for attempt in range(2):
         try:
-            resp = requests.request(method, url, timeout=15, **kw)
+            resp = requests.request(method, url, timeout=remaining(15), **kw)
         except requests.RequestException:
             if attempt:
                 raise
-            time.sleep(1)
+            retry_delay(1)
             continue
         if attempt or (resp.status_code != 429 and resp.status_code < 500):
             return resp
         try:
-            time.sleep(min(5, int(resp.headers.get("Retry-After") or 1)))
+            retry_delay(min(5, int(resp.headers.get("Retry-After") or 1)))
         except ValueError:
-            time.sleep(1)
+            retry_delay(1)
     return resp
 
 

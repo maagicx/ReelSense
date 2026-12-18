@@ -1316,7 +1316,11 @@ async def _track_search(service: str, query: Optional[str], artist: Optional[str
         limit = int(limit)
     except (TypeError, ValueError):
         limit = 5
-    tracks = await admission.offload((spotify if service == "spotify" else apple).search, query, artist, title, limit)
+    try:
+        tracks = await admission.offload((spotify if service == "spotify" else apple).search,
+                                         query, artist, title, limit)
+    except UserError as exc:
+        return {"status": "error", "error": str(exc)}
     label = query or " - ".join(x for x in (artist, title) if x)
     log.info(f"[mcp] {access.pseudonym()} {service} search {len(tracks)} results")
     # The country searched: Spotify returns only versions playable there, Apple that store's catalogue.
