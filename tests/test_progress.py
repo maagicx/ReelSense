@@ -47,7 +47,7 @@ class Tracked(unittest.TestCase):
         self.assertTrue(steps[0].startswith("read details: tiktok, 82s"), steps)
         self.assertTrue(steps[1].startswith("downloaded audio:"), steps)
         self.assertTrue(steps[2].startswith("transcribed (") and "1 segments" in steps[2], steps)
-        self.assertIn("'Demo'", "\n".join(logs.output))  # the title goes to the log only
+        self.assertNotIn("'Demo'", "\n".join(logs.output))
         self.assertNotIn("Demo", " ".join(steps))
         self.assertIsNone(self.progress.now)
 
@@ -83,7 +83,7 @@ class CookieRetryStep(WithCookieJar):
         with self.assertLogs("transcribe-mcp", "INFO") as logs:
             self.run_with("https://www.youtube.com/watch?v=x", FakeYDL(fail={0}))
         self.assertEqual(progress.steps, ["YouTube without cookies failed, retrying with cookies"])
-        self.assertIn("HTTP Error 403", "\n".join(logs.output))
+        self.assertNotIn("HTTP Error 403", "\n".join(logs.output))
 
 
 if __name__ == "__main__":

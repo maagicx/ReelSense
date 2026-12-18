@@ -10,12 +10,19 @@
 cd /d %~dp0
 (
     echo === git pull
-    git pull --ff-only
+    git symbolic-ref --quiet --short HEAD >nul
+    if errorlevel 1 exit /b 1
+    for /f "delims=" %%b in ('git branch --show-current') do git pull --ff-only origin "refs/heads/%%b"
     if errorlevel 1 (
         echo.
         echo git pull failed - nothing rebuilt, the server is unchanged.
         pause
         exit /b 1
+    )
+    docker image inspect reelsense-server >nul 2>&1
+    if not errorlevel 1 (
+        docker tag reelsense-server reelsense-server:prev
+        if errorlevel 1 exit /b 1
     )
     echo === build.bat
     call build.bat

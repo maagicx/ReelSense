@@ -5,4 +5,4 @@
 cd /d %~dp0
 set IMAGE=reelsense-server
 if /i "%~1"=="auth" set IMAGE=reelsense-server:auth
-docker build --progress=plain --build-arg YTDLP_BUILD=%RANDOM%%RANDOM% -t %IMAGE% .
+docker build --progress=plain -t %IMAGE% .

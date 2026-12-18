@@ -51,6 +51,13 @@ class NormaliseUrl(unittest.TestCase):
         with resolves_to("142.250.180.14"):
             self.assertEqual(media.normalise_url(" https://youtu.be/abc "), "https://youtu.be/abc")
 
+    def test_invalid_authority_rejected_before_dns(self):
+        with mock.patch("media.socket.getaddrinfo") as dns:
+            for url in ("https://user:pass@example.org/", "https://[invalid/", "https://example.org\\other/"):
+                with self.subTest(url=url), self.assertRaises(UserError):
+                    media.normalise_url(url)
+            dns.assert_not_called()
+
     def test_private_link_refused(self):
         for url in ("http://localhost:8010/healthz", "http://192.168.1.1/", "http://host.docker.internal/"):
             with self.subTest(url=url), resolves_to("192.168.65.254"), self.assertRaises(UserError):
@@ -85,6 +92,39 @@ class ImageDataUri(unittest.TestCase):
         with resolves_to("127.0.0.1"), mock.patch("media.requests.get") as get:
             self.assertIsNone(media.image_data_uri("https://localhost/a.png"))
         get.assert_not_called()
+
+
+class PageRedirects(unittest.TestCase):
+    def test_public_relative_redirect(self):
+        first, last = mock.MagicMock(), mock.MagicMock()
+        for response in (first, last):
+            response.__enter__.return_value = response
+        first.headers = {"location": "/next"}
+        last.is_redirect = False
+        last.text = "page"
+        with resolves_to("8.8.8.8"), mock.patch("media.requests.get", side_effect=[first, last]) as get:
+            self.assertEqual(media._page_text("https://example.org/start", {}, 10), "page")
+            self.assertEqual(get.call_args.args[0], "https://example.org/next")
+            self.assertTrue(all(c.kwargs["allow_redirects"] is False for c in get.call_args_list))
+
+    def test_private_second_hop(self):
+        for target in ("https://internal.example/", "https://user@public.example/"):
+            first = mock.MagicMock()
+            first.__enter__.return_value = first
+            first.headers = {"location": target}
+            with mock.patch("media.is_public_host", side_effect=lambda h: h == "public.example"), \
+                    mock.patch("media.requests.get", return_value=first) as get:
+                with self.assertRaises(media.requests.RequestException):
+                    media._page_text("https://public.example/", {}, 10)
+                self.assertEqual(get.call_count, 1)
+
+    def test_short_link_checks_each_hop(self):
+        first = mock.Mock(is_redirect=True, headers={"Location": "https://vt.tiktok.com/second"})
+        with mock.patch("media.is_public_host", side_effect=[True, False]), \
+                mock.patch("media.requests.get", return_value=first) as get:
+            with self.assertRaises(UserError):
+                media._resolve_tiktok_short("https://vm.tiktok.com/first")
+            self.assertEqual(get.call_count, 1)
 
 
 if __name__ == "__main__":

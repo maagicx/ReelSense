@@ -43,7 +43,7 @@ def requests_this_month() -> int:
             row = con.execute("SELECT requests FROM usage WHERE month = ?", (_month(),)).fetchone()
         return row[0] if row else 0
     except sqlite3.Error as exc:
-        log.warning(f"[music] usage read failed: {exc}")
+        log.warning(f"[music] usage read failed: {type(exc).__name__}")
         return 0
 
 
@@ -55,7 +55,7 @@ def add_requests(n: int) -> None:
             con.execute("INSERT INTO usage VALUES (?, ?) ON CONFLICT(month) DO UPDATE SET "
                         "requests = requests + excluded.requests", (_month(), n))
     except sqlite3.Error as exc:
-        log.warning(f"[music] usage write failed: {exc}")
+        log.warning(f"[music] usage write failed: {type(exc).__name__}")
 
 
 def get(key: str) -> Optional[dict]:
@@ -64,7 +64,7 @@ def get(key: str) -> Optional[dict]:
             row = con.execute("SELECT value, expires FROM music WHERE key = ?", (key,)).fetchone()
         return json.loads(row[0]) if row and row[1] > time.time() else None
     except (sqlite3.Error, OSError, ValueError) as exc:
-        log.warning(f"[music] cache read failed: {exc}")
+        log.warning(f"[music] cache read failed: {type(exc).__name__}")
         return None
 
 
@@ -75,4 +75,4 @@ def put(key: str, value: dict, ttl_s: float) -> None:
                         (key, json.dumps(value, ensure_ascii=False), time.time() + ttl_s))
             con.execute("DELETE FROM music WHERE expires < ?", (time.time(),))
     except (sqlite3.Error, OSError) as exc:
-        log.warning(f"[music] cache write failed: {exc}")
+        log.warning(f"[music] cache write failed: {type(exc).__name__}")

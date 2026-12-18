@@ -1,0 +1,17 @@
+*
+!*.py
+!requirements.txt
+!extractor.lock
+!entrypoint.sh
+!smoke.sh
+!tests/
+!tests/**
+!static/
+!static/**
+!music_id/
+!music_id/**
+**/__pycache__/
+!*.bat
+!.env.example
+!docker-compose.yml
+!Dockerfile

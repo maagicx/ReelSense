@@ -11,6 +11,17 @@
 services:
   reelsense:
     build: .
+    init: true
+    logging:
+      driver: json-file
+      options:
+        max-size: "${RS_LOG_SIZE:-10m}"
+        max-file: "${RS_LOG_FILES:-3}"
+    cpus: "${RS_CPUS:-4}"
+    mem_limit: "${RS_MEMORY:-6g}"
+    pids_limit: ${RS_PIDS:-256}
+    tmpfs:
+      - /scratch:rw,nosuid,nodev,noexec,size=${RS_SCRATCH:-2g},uid=10001,gid=10001,mode=0700
     image: reelsense
     container_name: reelsense
     env_file: .env

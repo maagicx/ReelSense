@@ -102,12 +102,12 @@ class HybridMatcher:
             q = self.embed_query(query)
             lines = self.embed_lines([(s.get("text") or "").strip() for s in segments])
         except Exception as exc:  # any failure: keywords alone, the tool still answers
-            log.warning(f"[embed] falling back to keywords: {exc}")
+            log.warning("[embed] falling back to keywords")
             return list(by_keyword.items())
         sims = [sum(a * b for a, b in zip(q, v)) for v in lines]
         best = max(sims)
         floor = max(self.min_score, best - self.margin)
-        log.info(f"[embed] query {query!r}: best similarity {best:.3f}, floor {floor:.3f}")
+        log.info(f"[embed] best similarity {best:.3f}, floor {floor:.3f}")
         hits = []
         for i, sim in enumerate(sims):
             if sim >= floor or i in by_keyword:

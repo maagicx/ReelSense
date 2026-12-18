@@ -3,6 +3,7 @@ transcript or download + Deepgram. Synchronous; runs on the server's worker pool
 import time
 from typing import Optional
 
+import access
 import deepgram
 import media
 import transcript_cache
@@ -35,7 +36,10 @@ def transcribe_cached(url: str, tag: str, language: Optional[str] = None,
         what = "Section" if section else "Video"
         raise UserError(f"{what} is {_fmt_s(length)}, over the {_fmt_s(max_duration_s)} limit. "
                         "Pass start and end (or a chapter) to transcribe part of it.")
-    cache_key = transcript_cache.key(video_key, language) if video_key and not section else None
+    cache_key = None
+    if video_key and not section and access.POLICY != "disabled":
+        public = meta.get("availability") == "public" and video_key.startswith("Youtube:")
+        cache_key = transcript_cache.key(video_key, language, public=public)
     if cache_key and (hit := transcript_cache.get(cache_key)):
         media.step(tag, "transcript from cache")
         return {**meta, **hit, "cached": True}

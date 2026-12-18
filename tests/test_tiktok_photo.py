@@ -32,6 +32,7 @@ def public_hosts():
 
 class ShortLinks(unittest.TestCase):
     def setUp(self):
+        self.enterContext(public_hosts())
         media._resolve_tiktok_short.cache_clear()
         self.addCleanup(media._resolve_tiktok_short.cache_clear)
 

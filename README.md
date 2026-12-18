@@ -41,7 +41,7 @@ Claude / ChatGPT ──HTTPS + sign-in──▶ your tunnel or reverse proxy ─
 | `help` | A user guide: what to ask, limits, and usage this hour. |
 | `health` | Versions, settings and who you're signed in as. |
 
-`transcribe_video`, `get_transcript`, `find_on_screen` and `identify_music` also return `steps`: what the server did for that job, with timings, e.g. `"downloaded audio: 0.3 MB (1.2s)"` or `"AudD lookup at 0:04: no match (0.6s)"`. Steps cover only the caller's own job; video titles, raw yt-dlp errors and admin advice stay in the server log. While a job runs, the server's progress messages name the current stage ("downloading the audio… 12s"), for clients that show MCP log messages.
+`transcribe_video`, `get_transcript`, `find_on_screen` and `identify_music` also return `steps`: what the server did for that job, with timings, e.g. `"downloaded audio: 0.3 MB (1.2s)"` or `"AudD lookup at 0:04: no match (0.6s)"`. Steps cover only the caller's job. The server discards raw yt-dlp error details. While a job runs, the server's progress messages name the current stage ("downloading the audio… 12s"), for clients that show MCP log messages.
 
 ## Screenshots
 
@@ -205,7 +205,9 @@ Set the rest of the required values:
 
 If a required value is missing, the server refuses to start and its log names the value.
 
-Optional: some platforms need a logged-in session (Instagram; YouTube for age-restricted or members-only videos, or when it asks for a bot check; private or login-only posts anywhere). Export your browser's cookies in Netscape format to `cookies/cookies.txt`, signed in to each site you need. YouTube is tried without cookies first and with them only if that fails: YouTube invalidates exported cookies quickly, and stale ones would otherwise break public videos too. Other sites get cookies straight away. To make cookies last, export them from a private window and then close it.
+Optional bot checks for public videos require both a Netscape-format cookie file and an exact `COOKIE_OWNER_ID`. Use a dedicated account. Compose reads `cookies/cookies.txt`. Windows scripts read `cookies.txt` beside run.bat. Set the ID from a trusted provider record using the provider name, a colon and the upstream subject (`oid` when present, otherwise `sub`). For example, `google:123456789`. Emails, wildcard rules and domains do not grant cookie access. Restart after replacing the file. Only that user can trigger authenticated extraction through MCP. YouTube tries anonymous first. Other sites can use the assigned jar immediately. The operator smoke check can also retry with this jar.
+
+**Upgrade notice.** Existing mounts default to anonymous until you set the owner. Existing cache records remain on disk but use older keys. Expect cold misses and possible new provider charges. Review [Release 1 operations](docs/release-1-operations.md) before updating a running installation.
 
 ### 5. Start
 
@@ -238,8 +240,9 @@ Then try: *"Transcribe https://www.youtube.com/watch?v=… and summarise it."* I
 ## Keep it running
 
 - **Update ReelSense:** `git pull`, then the same `docker compose … up -d --build` command as in step 5.
-- **Refresh yt-dlp weekly.** Platforms break it often; an `HTTP Error 403` in the `[yt-dlp]` log lines that keeps coming back is the usual sign (refresh `cookies.txt` too, if you use one). Occasional TikTok 403s are normal, see below. Run `docker compose build --build-arg YTDLP_BUILD=$(date +%s)`, then `docker compose up -d`. Windows users of the scripts can schedule `update.bat` instead. It checks that the new build starts and can still read a real video, and rolls back to the previous one if not.
-- **Read the log:** `docker compose logs -f reelsense` (or `docker logs -f reelsense-server` with the scripts). Each job logs its start with the user and the link (without its query string, apart from the video's ID), each stage with its timing, and `failed:` with the reason the user was given, all under one job id that the `[yt-dlp]` lines for that job share. A `[cookies]` line means the server's cookies need refreshing. Because links are logged next to sign-in names, anyone who can read the log can see what each user looked at.
+- **Refresh yt-dlp weekly.** Platforms break it often; an `HTTP 403` in the `[yt-dlp]` log lines that keeps coming back is the usual sign (refresh `cookies.txt` too, if you use one). Occasional TikTok 403s are normal, see below. Run `docker compose build --build-arg YTDLP_BUILD=$(date +%s)`, then `docker compose up -d`. Windows users of the scripts can schedule `update.bat` instead. It checks that the new build starts and can still read a real video, and rolls back to the previous one if not.
+- **Read the log** with `docker compose logs -f reelsense` or `docker logs -f reelsense-server`. Transcription and music log job IDs, caller pseudonyms, platform categories and elapsed time. Check the cookies warnings if extraction needs a fresh session.
+- **Builds** use `extractor.lock` by default. Explicit refreshes resolve a candidate. Record its tested versions in the lock before the next ordinary rebuild. See the [branch testing and rollback checklist](docs/release-1-operations.md).
 - **Users:** edit `ALLOWED_USERS`, then run `docker compose up -d`. Compose recreates the container when `.env` changes.
 - **Python dependencies** are locked to exact versions in `requirements.txt`, so a rebuild installs what was tested. To update them, edit `requirements.in` if needed, run `./lock.sh`, then rebuild and test. Deno and cloudflared are pinned too: change the tag in the `Dockerfile`, `tunnel.bat` or `docker-compose.yml`.
 - **The host port** (8010) is published to this machine only, for Tailscale Funnel, a local proxy or a health check. The Cloudflare Tunnel doesn't need it. If a reverse proxy on another machine has to reach the server, set `HOST_BIND=0.0.0.0` in `.env` (Compose).
@@ -256,9 +259,13 @@ TikTok's video servers refuse some download links at random (HTTP 403), with or 
 
 ## Limits and costs
 
+Compose and Windows scripts read the resource defaults from [.env.example](.env.example). Two active tool calls and ten waiting calls are allowed by default, with four outstanding per caller. Overflow returns a busy error before quota use. Polling and help remain available. `MAX_WAIT_S` controls when a transcript returns a job ID. `JOB_TIMEOUT_S` limits processing cooperatively after admission. `DOWNLOAD_TIMEOUT_S` applies to download progress. Blocking extractors may overrun these deadlines. Docker scratch is a 2 GB tmpfs charged against the 6 GB memory budget. Check host capacity before increasing limits.
+
 Per-user hourly caps, the longest video allowed and a monthly AudD cap are all set in `.env`. Deepgram and AudD charge per use, so check their pricing before you open the server to other people.
 
-ReelSense only fetches links on the public internet; links to private or local network addresses are refused. Inside its container it runs as an unprivileged user.
+ReelSense checks submitted media hostnames and direct page and image requests against public DNS answers. Links with embedded credentials are refused. DNS can change between validation and connection, and yt-dlp and ffmpeg can contact additional destinations. The unprivileged container and loopback port binding do not enforce outbound isolation. See the [Release 1 network checklist](docs/release-1-operations.md#outbound-policy) before sharing access.
+
+Treat comments, transcripts, metadata, frames and links as untrusted source material. Keep the source URL with quoted passages. Configure clients to ask before opening links, decoding and visiting QR destinations, or taking actions suggested in retrieved material.
 
 ## Responsible use
 
@@ -290,15 +297,19 @@ What leaves the server, and for which tool:
 - **AudD** gets short audio clips from the video (`identify_music`).
 - **Voyage AI**, only if `VOYAGE_API_KEY` is set, gets the transcript's lines and your `find_on_screen` query.
 - **Spotify** and **Apple Music** get the track and artist names to look up.
-- The video platforms see the server's requests, not yours, plus the server's cookies if you gave it a `cookies.txt`.
+- The video platforms see the server's requests, not yours, plus cookies for authorised operations.
 
 What the server keeps:
 
 - **Downloaded media and frames** only while a job runs; they are deleted when it ends. Finished job results are kept in memory for an hour (`JOB_RESULT_TTL_S`).
-- **Transcripts** for 7 days (`TRANSCRIPT_CACHE_TTL_S`), with their Voyage vectors, in `transcript_cache.sqlite` in the data volume. **Music results** for 90 days (7 days for no match), in `music_cache.sqlite`. Neither records who asked.
-- **The log** holds each job's start with the user's sign-in name and the link (query strings and fragments removed, except the parameters that identify the video), plus timings and errors. Docker keeps it until the container is recreated, unless you set a log rotation.
+- **Transcripts** for 7 days (`TRANSCRIPT_CACHE_TTL_S`), with their Voyage vectors, in `transcript_cache.sqlite` in the data volume. **Music results** for 90 days (7 days for no match), in `music_cache.sqlite`. Private keys incorporate the caller and credential context as a digest. Contents remain readable to database administrators.
+- **Logs** can correlate repeated actions by pseudonym. Docker keeps up to three 10 MB files for the server by default. Windows update.log rolls over on the next update after 10 MB and keeps one previous file. Restrict access to logs, backups and proxy logs separately.
 
-To clear the transcripts, delete their file: `docker compose exec reelsense rm -f /data/transcript_cache.sqlite`. To clear the music results, empty their table but keep the file, which also holds this month's AudD count:
+`CACHE_POLICY=private` isolates reuse by caller. `public` permits cross-user transcript reuse only when a fresh anonymous YouTube probe reports public availability. Unknown availability, authenticated sessions, vectors and music remain private. `disabled` skips result cache reads and writes. It still keeps short-lived in-memory jobs, OAuth state and AudD usage. A repeat call can cost money. None of these modes deletes existing data on selection.
+
+Expiry makes a record unreadable immediately. The standard server also removes up to 500 expired rows per cache table at startup and every hour. Writes still prune expired records. Backlogs, downtime and database locks can delay removal. SQLite can retain freed pages, and backups keep their own copies. Apply a separate retention policy to backups. Stop new requests and let active jobs finish before manual clearing.
+
+To clear the transcripts and their vectors, delete their file: `docker compose exec reelsense rm -f /data/transcript_cache.sqlite`. To clear the music results, empty their table but keep the file, which also holds this month's AudD count:
 
 ```
 docker compose exec reelsense python -c "import sqlite3; c = sqlite3.connect('/data/music_cache.sqlite'); c.execute('DELETE FROM music'); c.commit()"

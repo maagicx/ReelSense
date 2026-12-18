@@ -8,7 +8,7 @@ from typing import Optional
 
 import requests
 
-from media import UserError, parse_time
+from media import UserError, parse_time, remaining
 from music_id import Track
 
 name = "audd"
@@ -50,7 +50,7 @@ def _post(url: str, path: str, data: dict, timeout: int):
                 # Token in the form body, never the URL, so it can't end up in a proxy log.
                 resp = requests.post(url, data={"api_token": TOKEN, **data},
                                      files={"file": (os.path.basename(path), f, "audio/mpeg")},
-                                     timeout=timeout)
+                                     timeout=remaining(timeout))
         except requests.RequestException:
             resp = None
         if resp is not None and resp.status_code < 500 and resp.status_code != 429:
@@ -68,9 +68,11 @@ def _post(url: str, path: str, data: dict, timeout: int):
     if body.get("status") == "error":
         err = body.get("error") or {}
         code, msg = err.get("error_code"), str(err.get("error_message") or "")
+        if type(code) is not int:
+            code = 0
         if code == 300:  # fingerprinting failed: clip too short or silent, so nothing to match
             return None
-        log.warning(f"[music] AudD error {code}: {msg[:200]}")
+        log.warning(f"[music] AudD error {code}")
         if code in _ERRORS:
             raise UserError(_ERRORS[code])
         if "limit" in msg.lower():

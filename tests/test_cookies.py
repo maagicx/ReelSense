@@ -4,6 +4,7 @@ with them; every other site, TikTok included, gets them straight away. yt-dlp is
     .venv/bin/python -m unittest discover tests
 """
 import os
+import access
 import sys
 import tempfile
 import unittest
@@ -51,6 +52,8 @@ class WithCookieJar(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.addCleanup(self.tmp.cleanup)
+        self.enterContext(mock.patch.object(access, "OWNER", "google:1"))
+        self.enterContext(access.caller("google:1", jar))
 
     def run_with(self, target, fake):
         with mock.patch.object(media.yt_dlp, "YoutubeDL", fake):
@@ -71,7 +74,7 @@ class CookiePolicy(WithCookieJar):
         fake = FakeYDL(fail={0})
         self.assertEqual(self.run_with("https://youtu.be/x", fake)["run"], 1)
         self.assertIsNone(fake.calls[0])
-        self.assertTrue(fake.calls[1].endswith("t1.cookies.txt"))
+        self.assertRegex(os.path.basename(fake.calls[1]), r"^t1\..+\.cookies\.txt$")
 
     def test_youtube_search_counts_as_youtube(self):
         fake = FakeYDL(fail={0})
@@ -169,7 +172,7 @@ class CookieMessages(WithCookieJar):
                               "its TikTok cookies are probably missing or expired. "
                               "Ask the server's admin to refresh its cookies.txt.")
         self.assertIn("[cookies] TikTok", logs)
-        self.assertIn("unable to download video data", logs)
+        self.assertNotIn("unable to download video data", logs)
         self.assertNotIn("unrecognised", logs)
 
     def test_403_without_cookie_file(self):

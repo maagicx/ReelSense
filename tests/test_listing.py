@@ -61,6 +61,9 @@ class Rows(unittest.TestCase):
 
 
 class Ranking(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(media, "is_public_host", return_value=True))
+
     def test_tiktok_likes_ranked_from_listing_without_lookups(self):
         entries = [tt_entry(1, 900, 10), tt_entry(2, 100, 90), tt_entry(3, 500, 50)]
         with mock.patch.object(media, "_flat_extract", return_value=listing(entries)), \
@@ -122,8 +125,12 @@ PROFILE = ('<script>{"userInfo":{"user":{"avatarThumb":"https:\\u002F\\u002Fp16.
 
 
 class Counts(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(media, "is_public_host", return_value=True))
+
     def test_tiktok_profile_stats_prefer_exact(self):
-        page = mock.Mock(text=PROFILE, raise_for_status=lambda: None)
+        page = mock.MagicMock(text=PROFILE, is_redirect=False)
+        page.__enter__.return_value = page
         with mock.patch.object(media.requests, "get", return_value=page):
             got = media.profile_page(f"{TT}/video/1")
         self.assertEqual(got["avatar"], "https://p16.tiktokcdn.com/a.jpeg")

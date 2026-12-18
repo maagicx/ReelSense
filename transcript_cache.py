@@ -2,6 +2,7 @@
 about a video again (find_on_screen after transcribe_video, or a retry) doesn't download
 and transcribe it a second time. Only the transcript is kept, not the metadata, which is
 probed fresh each call. Best effort: a broken cache never fails a call."""
+import access
 import json
 import logging
 import os
@@ -21,8 +22,10 @@ log = logging.getLogger("transcribe-mcp")
 _lock = threading.Lock()
 
 
-def key(video_key: str, language: Optional[str]) -> str:
-    return f"{video_key}:{(language or 'auto').strip().lower()}"
+def key(video_key: str, language: Optional[str], *, public=False) -> str:
+    import deepgram
+    return access.scoped("deepgram", deepgram.MODEL, deepgram.DIARIZE, deepgram.MIP_OPT_OUT,
+                         video_key, (language or "auto").strip().lower(), public=public)
 
 
 @contextmanager
@@ -45,7 +48,7 @@ def get(k: str) -> Optional[dict]:
             row = con.execute("SELECT value, expires FROM transcripts WHERE key = ?", (k,)).fetchone()
         return json.loads(row[0]) if row and row[1] > time.time() else None
     except (sqlite3.Error, OSError, ValueError) as exc:
-        log.warning(f"[transcript] cache read failed: {exc}")
+        log.warning(f"[transcript] cache read failed: {type(exc).__name__}")
         return None
 
 
@@ -57,4 +60,4 @@ def put(k: str, transcript: dict, ttl_s: float = TTL_S) -> None:
                         (k, json.dumps(value, ensure_ascii=False), time.time() + ttl_s))
             con.execute("DELETE FROM transcripts WHERE expires < ?", (time.time(),))
     except (sqlite3.Error, OSError) as exc:
-        log.warning(f"[transcript] cache write failed: {exc}")
+        log.warning(f"[transcript] cache write failed: {type(exc).__name__}")

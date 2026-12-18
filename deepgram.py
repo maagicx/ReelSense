@@ -5,7 +5,7 @@ from typing import Optional
 
 import requests
 
-from media import UserError, clip
+from media import UserError, clip, remaining
 
 API_URL = "https://api.deepgram.com/v1/listen"
 API_KEY = os.environ.get("DEEPGRAM_API_KEY", "")
@@ -42,7 +42,7 @@ def transcribe(path: str, language: Optional[str] = None) -> dict:
     for attempt in range(ATTEMPTS):
         try:
             with open(path, "rb") as f:
-                resp = requests.post(API_URL, params=params, headers=headers, data=f, timeout=TIMEOUT_S)
+                resp = requests.post(API_URL, params=params, headers=headers, data=f, timeout=remaining(TIMEOUT_S))
         except requests.RequestException:
             resp = None
         if resp is not None and resp.status_code < 500 and resp.status_code != 429:
@@ -71,7 +71,11 @@ def _reason(resp) -> str:
 
 def _error(resp, language: Optional[str]) -> UserError:
     code, reason = resp.status_code, _reason(resp)
-    said = f": {reason}" if reason else "."
+    said = "."
+    if reason in ("Model not found", "Insufficient permissions."):
+        said = ": " + reason
+    elif "corrupt or unsupported data" in reason:
+        said = ": corrupt or unsupported data"
     if code == 400 and language and "language" in reason.lower():
         return UserError(f"Deepgram rejected language '{language}' for model {MODEL}{said}")
     if code == 400:

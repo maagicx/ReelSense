@@ -171,7 +171,13 @@
     x: "X", vimeo: "Vimeo", twitch: "Twitch", soundcloud: "SoundCloud", dailymotion: "Dailymotion" };
   const platformName = p => PLATFORMS[p] || (p ? p.charAt(0).toUpperCase() + p.slice(1) : "");
   const compact = n => new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(n);
-  const isHttps = u => typeof u === "string" && /^https:\/\//i.test(u);
+  const isHttps = u => {
+    if (typeof u !== "string" || !/^https:\/\//i.test(u) || /[\\\x00-\x1f]/.test(u)) return false;
+    try {
+      const parsed = new URL(u);
+      return parsed.protocol === "https:" && !parsed.username && !parsed.password;
+    } catch { return false; }
+  };
   const isImage = u => isHttps(u) || (typeof u === "string" && /^data:image\//.test(u));
   const initial = name => el("div", "initial", (name || "?").trim().charAt(0).toUpperCase());
 
@@ -193,6 +199,8 @@
 
   function link(cls, text, url) {
     const a = el("a", cls, text);
+    if (!isHttps(url)) return el("span", cls, text);
+    a.rel = "noopener noreferrer";
     a.href = url;
     a.addEventListener("click", e => { e.preventDefault(); openLink(url); });
     return a;

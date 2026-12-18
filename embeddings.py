@@ -5,8 +5,10 @@ the model and a hash of the lines, so the same transcript never pays twice); eac
 embedded fresh. Vectors are stored as float32 and normalised, so a dot product is the
 cosine similarity. Without VOYAGE_API_KEY nothing here is called and find_on_screen matches
 by keyword only. Best effort: any failure raises EmbeddingError and the caller falls back."""
+import access
 import array
 import hashlib
+import json
 import logging
 import math
 import os
@@ -19,6 +21,7 @@ from typing import Iterator, Optional
 import requests
 
 import transcript_cache
+from media import remaining
 
 API_KEY = os.environ.get("VOYAGE_API_KEY", "").strip()
 MODEL = (os.environ.get("VOYAGE_MODEL") or "voyage-4-lite").strip()
@@ -48,7 +51,7 @@ def _normalise(vec: list[float]) -> list[float]:
 def _request(texts: list[str], input_type: str) -> tuple[list[list[float]], int]:
     """(vectors in input order, tokens billed)."""
     try:
-        resp = requests.post(URL, timeout=TIMEOUT_S, headers={"Authorization": f"Bearer {API_KEY}"},
+        resp = requests.post(URL, timeout=remaining(TIMEOUT_S), headers={"Authorization": f"Bearer {API_KEY}"},
                              json={"input": texts, "model": MODEL, "input_type": input_type,
                                    "output_dimension": DIMENSION})
     except requests.RequestException as exc:
@@ -73,8 +76,8 @@ def embed_query(text: str) -> list[float]:
 # ---- cached document embeddings
 
 def _key(texts: list[str]) -> str:
-    digest = hashlib.sha256("\n".join(texts).encode("utf-8")).hexdigest()[:32]
-    return f"{MODEL}:{DIMENSION}:{digest}"
+    digest = hashlib.sha256(json.dumps(texts).encode("utf-8")).hexdigest()[:32]
+    return access.scoped(MODEL, DIMENSION, digest)
 
 
 @contextmanager
@@ -97,7 +100,7 @@ def _load(key: str, n: int) -> Optional[list[list[float]]]:
         with _lock, _db() as con:
             row = con.execute("SELECT n, dim, vectors, expires FROM embeddings WHERE key = ?", (key,)).fetchone()
     except sqlite3.Error as exc:
-        log.warning(f"[embed] cache read failed: {exc}")
+        log.warning(f"[embed] cache read failed: {type(exc).__name__}")
         return None
     if not row or row[3] <= time.time() or row[0] != n:
         return None
@@ -116,7 +119,7 @@ def _store(key: str, vectors: list[list[float]]) -> None:
                          time.time() + TTL_S))
             con.execute("DELETE FROM embeddings WHERE expires < ?", (time.time(),))
     except sqlite3.Error as exc:
-        log.warning(f"[embed] cache write failed: {exc}")
+        log.warning(f"[embed] cache write failed: {type(exc).__name__}")
 
 
 def embed_lines(texts: list[str]) -> list[list[float]]:
@@ -124,13 +127,14 @@ def embed_lines(texts: list[str]) -> list[list[float]]:
     if not texts:
         return []
     key = _key(texts)
-    if (cached := _load(key, len(texts))) is not None:
+    if access.POLICY != "disabled" and (cached := _load(key, len(texts))) is not None:
         return cached
     vectors, tokens = [], 0
     for i in range(0, len(texts), BATCH):
         part, used = _request([t or " " for t in texts[i:i + BATCH]], "document")
         vectors += part
         tokens += used
-    _store(key, vectors)
+    if access.POLICY != "disabled":
+        _store(key, vectors)
     log.info(f"[embed] {len(texts)} lines {tokens} tokens {MODEL}")
     return vectors

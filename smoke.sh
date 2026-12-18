@@ -22,7 +22,7 @@ else
 fi
 
 cookies=""
-if [ -f /tmp/cookies.mounted.txt ]; then
+if [ -n "$COOKIE_OWNER_ID" ] && [ -f /tmp/cookies.mounted.txt ]; then
     cp /tmp/cookies.mounted.txt /tmp/smoke.cookies.txt
     cookies="--cookies /tmp/smoke.cookies.txt"
 fi
@@ -38,12 +38,12 @@ resolve() {
 
 for url in "$@"; do
     if out=$(resolve "" "$url"); then
-        echo "ok   $url -> $out"
+        echo "ok   public fixture resolved"
     elif [ -n "$cookies" ] && out=$(resolve "$cookies" "$url"); then
-        echo "ok   $url -> $out (needed cookies)"
+        echo "ok   fixture resolved (needed cookies)"
     else
-        echo "FAIL $url"
-        tail -5 /tmp/smoke.err
+        echo "FAIL fixture"
+        echo "Extractor could not resolve the smoke fixture."
         fail=1
     fi
 done

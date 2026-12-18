@@ -16,19 +16,22 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# yt-dlp nightly on its own layer. Docker caches on the RUN line's text, so a new
-# YTDLP_BUILD value is what forces a fresh install; update.bat passes a timestamp.
-# curl-cffi is a separate extra from [default] and is required for browser
-# impersonation (TikTok and others). Do not drop it.
+# Normal builds use the recorded extractor. Only explicit refreshes resolve a candidate.
+COPY extractor.lock .
 ARG YTDLP_BUILD=0
-RUN echo "yt-dlp build token: $YTDLP_BUILD" \
-    && pip install --no-cache-dir -U --pre "yt-dlp[default,curl-cffi]"
+RUN if [ "$YTDLP_BUILD" = 0 ]; then \
+        pip install --no-cache-dir -c requirements.txt -r extractor.lock; \
+    else \
+        pip install --no-cache-dir -c requirements.txt --pre "yt-dlp[default,curl-cffi]"; \
+    fi && pip check && pip freeze > /app/resolved.txt
 
-COPY server.py media.py deepgram.py consent_page.py signin.py pipeline.py transcript_cache.py on_screen.py embeddings.py ./
+COPY server.py access.py admission.py cache_maintenance.py media.py deepgram.py consent_page.py signin.py pipeline.py transcript_cache.py on_screen.py embeddings.py ./
 COPY music_id/ ./music_id/
 COPY static/ ./static/
 COPY entrypoint.sh /entrypoint.sh
 COPY smoke.sh ./
+RUN --network=none --mount=type=bind,source=.,target=/check \
+    cd /check && python -m unittest discover tests
 
 # OAuth client registrations and encrypted session tokens live here; run.bat mounts a
 # named volume so rebuilds and update.bat don't sign everyone out.

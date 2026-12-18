@@ -30,6 +30,11 @@ def page(slides=3, mirrors=2):
 
 
 class Resp:
+    is_redirect = False
+
+    def raise_for_status(self):
+        assert self.status_code == 200
+
     def __init__(self, status=200, body=b"img", text=""):
         self.status_code, self.body, self.text = status, body, text
 

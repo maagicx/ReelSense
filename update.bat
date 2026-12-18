@@ -14,6 +14,7 @@ setlocal enabledelayedexpansion
 cd /d %~dp0
 
 set LOG=%~dp0update.log
+if exist "%LOG%" for %%f in ("%LOG%") do if %%~zf GTR 10485760 move /y "%LOG%" "%LOG%.1.log" >nul
 set HEALTH=http://localhost:8010/healthz
 set TOKEN=%DATE:/=-%_%TIME::=-%
 set TOKEN=%TOKEN: =%
@@ -33,12 +34,17 @@ if errorlevel 1 (
 call :log "Tagged current image as reelsense-server:prev"
 
 call :log "Building with YTDLP_BUILD=%TOKEN% ..."
-docker build --progress=plain --build-arg YTDLP_BUILD=%TOKEN% -t reelsense-server . >>"%LOG%" 2>&1
+docker build --progress=plain --build-arg YTDLP_BUILD=%TOKEN% -t reelsense-server:candidate . >>"%LOG%" 2>&1
 if errorlevel 1 (
     call :log "Build FAILED - container untouched, still running the old image."
     exit /b 1
 )
 call :log "Build OK"
+docker image inspect --format "{{.Id}}" reelsense-server:candidate >>"%LOG%" 2>&1
+docker run --rm --network none --entrypoint cat reelsense-server:candidate /app/resolved.txt >>"%LOG%" 2>&1
+if errorlevel 1 exit /b 1
+docker tag reelsense-server:candidate reelsense-server
+if errorlevel 1 exit /b 1
 
 call :restart_container
 if errorlevel 1 (
@@ -79,6 +85,7 @@ exit /b 0
 
 :rollback
 docker tag reelsense-server:prev reelsense-server
+if errorlevel 1 exit /b 2
 call :restart_container
 if errorlevel 1 (
     call :log "CRITICAL: rollback container failed to start - server is DOWN, fix by hand."
@@ -104,7 +111,8 @@ docker rm -f reelsense-server transcribe-mcp >nul 2>&1
 set COOKIE_ARG=
 if exist cookies.txt set COOKIE_ARG=-v "%~dp0cookies.txt:/cookies/cookies.txt:ro" -e COOKIES_FILE=/cookies/cookies.txt
 docker network create reelsense >nul 2>&1
-docker run -d --name reelsense-server --network reelsense --env-file .env %COOKIE_ARG% -v transcribe-mcp-data:/data -p 127.0.0.1:8010:8010 --restart unless-stopped reelsense-server >>"%LOG%" 2>&1
+call limits.bat .env
+docker run -d %RS_LIMITS% --name reelsense-server --network reelsense --env-file .env %COOKIE_ARG% -v transcribe-mcp-data:/data -p 127.0.0.1:8010:8010 --restart unless-stopped reelsense-server >>"%LOG%" 2>&1
 exit /b %errorlevel%
 
 :log

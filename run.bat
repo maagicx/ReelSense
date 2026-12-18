@@ -32,6 +32,7 @@ if exist cookies.txt set COOKIE_ARG=-v "%~dp0cookies.txt:/cookies/cookies.txt:ro
 :: name on the reelsense network; the host port is bound to this machine only (for the
 :: health check and local tools), so nothing on the LAN can skip the tunnel.
 docker network create reelsense >nul 2>&1
-docker run -d --name %NAME% --network reelsense --env-file %ENVFILE% %COOKIE_ARG% -v %VOLUME%:/data -p 127.0.0.1:%HOSTPORT%:8010 --restart unless-stopped %IMAGE%
+call limits.bat %ENVFILE%
+docker run -d %RS_LIMITS% --name %NAME% --network reelsense --env-file %ENVFILE% %COOKIE_ARG% -v %VOLUME%:/data -p 127.0.0.1:%HOSTPORT%:8010 --restart unless-stopped %IMAGE%
 if errorlevel 1 exit /b 1
 docker logs -f %NAME%

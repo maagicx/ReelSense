@@ -171,7 +171,7 @@ def find(isrc: Optional[str], artist: Optional[str], title: Optional[str]) -> Op
             for q in (f"track:{title} artist:{artist}", f"{title} {artist}", title):
                 if item := _match(_search(q, token, 10), artist, title):
                     return _found(item)
-            log.info(f"[music] Spotify has no match for {artist!r} - {title!r}")
+            log.info("[music] Spotify has no match")
     except (requests.RequestException, ValueError, KeyError) as exc:
         log.warning(f"[music] Spotify lookup failed: {exc.__class__.__name__}")
     return None

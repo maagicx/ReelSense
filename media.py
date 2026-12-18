@@ -5,6 +5,7 @@ Failures surface as UserError with a short message fit for a tool result.
 """
 import base64
 import contextvars
+from contextlib import contextmanager
 import functools
 import glob
 import html
@@ -14,7 +15,7 @@ import logging
 import math
 import os
 import re
-import shutil
+import tempfile
 import socket
 import subprocess
 import time
@@ -23,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 from urllib.parse import parse_qs, quote_plus, urlencode, urljoin, urlparse
 
+import access
 import requests
 import yt_dlp
 
@@ -72,6 +74,31 @@ _TIKTOK_HEADERS = {
     ),
     "Referer": "https://www.tiktok.com/",
 }
+
+
+JOB_TIMEOUT_S = int(os.environ.get("JOB_TIMEOUT_S") or 1800)
+if JOB_TIMEOUT_S <= 0:
+    raise ValueError("JOB_TIMEOUT_S must be positive")
+_deadline = contextvars.ContextVar("deadline", default=None)
+
+
+@contextmanager
+def processing():
+    token = _deadline.set(time.monotonic() + JOB_TIMEOUT_S)
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
+def remaining(limit):
+    deadline = _deadline.get()
+    if deadline is None:
+        return limit
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise UserError("Processing time limit reached.")
+    return min(limit, left)
 
 
 class UserError(Exception):
@@ -124,9 +151,11 @@ def file_mb(path: str) -> str:
 
 
 def step(tag: str, text: str, log_detail: str = "") -> None:
-    """A finished step: to the log under tag (with log_detail, for the admin only) and to
-    the tracked job's steps."""
-    log.info(f"[{tag}] {text}{log_detail}")
+    """Keep source details in the caller's progress only."""
+    category = next((label for label in ("read details", "downloaded", "transcribed", "transcript from cache",
+                                         "used the post's own sound file", "downloading the video instead",
+                                         "retrying with cookies") if label in text), "progress")
+    log.info(f"[{tag}] {category}")
     if p := _progress.get():
         p.steps.append(text)
         p.now = None
@@ -147,6 +176,12 @@ def normalise_url(url: str) -> str:
     url = (url or "").strip()
     if not re.match(r"^https?://", url, re.I):
         raise UserError("Not a URL. Pass a full http(s) link to the video.")
+    try:
+        parts = urlparse(url)
+        if parts.username is not None or "\\" in parts.netloc:
+            raise ValueError
+    except ValueError:
+        raise UserError("Pass a valid public link without embedded credentials.") from None
     if _is_tiktok_short(url):
         url = _resolve_tiktok_short(url)
     if "tiktok.com" in url and "is_from_webapp" not in url:
@@ -159,7 +194,7 @@ def normalise_url(url: str) -> str:
         url = f"{m.group(1)}/program/{m.group(2)}"
     host = urlparse(url).hostname
     if not is_public_host(host):
-        raise UserError(f"{host or 'That link'} isn't a public internet address. Pass a public link to the video.")
+        raise UserError("That link isn't a public internet address. Pass a public link to the video.")
     return url
 
 
@@ -185,11 +220,13 @@ def _resolve_tiktok_short(url: str) -> str:
     TikTok's tracking query. Resolved here, not by yt-dlp: its short-link extractor fails
     on slideshows (/photo/ links), and this lets probe() recognise them. Every hop must
     stay on TikTok over https. Cached: one job resolves the same link several times."""
-    current = url
+    current = "https://" + url.split("://", 1)[1]
     for _ in range(TIKTOK_SHORT_MAX_HOPS):
+        if not _public_https(current):
+            raise UserError("That TikTok short link isn't a public address.")
         try:
             resp = requests.get(current, headers=_TIKTOK_HEADERS, allow_redirects=False,
-                                timeout=10, stream=True)
+                                timeout=remaining(10), stream=True)
             resp.close()
         except requests.RequestException:
             raise UserError("Couldn't open that TikTok short link. Try again, or pass the full post link.")
@@ -247,7 +284,10 @@ def youtube_channel_url(url: str) -> str:
 
 
 def platform_of(url: str) -> str:
-    host = (urlparse(url).hostname or "").lower()
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return "unknown"
     for domain, name in _PLATFORMS.items():
         if host == domain or host.endswith("." + domain):
             return name
@@ -289,6 +329,24 @@ class _QuietLogger:
             self.stale_cookies = True
 
 
+DOWNLOAD_MAX_MB = int(os.environ.get("DOWNLOAD_MAX_MB") or 512)
+DOWNLOAD_TIMEOUT_S = int(os.environ.get("DOWNLOAD_TIMEOUT_S") or 900)
+if min(DOWNLOAD_MAX_MB, DOWNLOAD_TIMEOUT_S) <= 0:
+    raise ValueError("Download limits must be positive")
+
+
+def _download_guard(limit):
+    deadline = time.monotonic() + DOWNLOAD_TIMEOUT_S
+
+    def check(event):
+        remaining(DOWNLOAD_TIMEOUT_S)
+        if time.monotonic() >= deadline:
+            raise UserError("Download time limit reached.")
+        if (event.get("downloaded_bytes") or 0) > limit:
+            raise UserError("Download size limit reached.")
+    return check
+
+
 def _base_opts(url: str) -> dict:
     opts = {
         "quiet": True,
@@ -308,11 +366,17 @@ def _base_opts(url: str) -> dict:
 def _cookie_copy(tag: str) -> Optional[str]:
     """yt-dlp rewrites the jar, and the mounted one is read-only and shared,
     so each run gets its own writable copy. Returns the copy's path."""
-    if not (COOKIES_FILE and os.path.exists(COOKIES_FILE)):
+    if not (access.authenticated() and COOKIES_FILE and os.path.exists(COOKIES_FILE)):
         return None
-    path = os.path.join(TMP, f"{tag}.cookies.txt")
-    shutil.copyfile(COOKIES_FILE, path)
-    return path
+    # The exact snapshot that scopes the cache. A rotation cannot change it mid-job.
+    jar = tempfile.NamedTemporaryFile(dir=TMP, prefix=tag + ".", suffix=".cookies.txt", delete=False)
+    try:
+        with jar:
+            jar.write(access.cookie_bytes())
+    except BaseException:
+        _rm(jar.name)
+        raise
+    return jar.name
 
 
 def _is_youtube_target(target: str) -> bool:
@@ -321,7 +385,7 @@ def _is_youtube_target(target: str) -> bool:
 
 def _site(target: str) -> str:
     """The platform's display name, for log lines and messages."""
-    return "YouTube" if _is_youtube_target(target) else _SITE_NAMES.get(platform_of(target), platform_of(target))
+    return "YouTube" if _is_youtube_target(target) else _SITE_NAMES.get(platform_of(target), "The platform")
 
 
 def _cookies_last(target: str) -> bool:
@@ -348,18 +412,25 @@ def _ytdl(target: str, opts: dict, tag: str, download: bool = False,
 
     A TikTok link refused with a 403 is extracted again (a fresh signed link), up to
     TIKTOK_LINK_ATTEMPTS tries. setup(ydl) runs on each new YoutubeDL before it starts."""
+    opts = {**opts, "socket_timeout": remaining(min(30, DOWNLOAD_TIMEOUT_S))}
+    if download:
+        limit = min(opts.get("max_filesize", float("inf")), DOWNLOAD_MAX_MB * 1024**2)
+        opts.update(max_filesize=limit, progress_hooks=[_download_guard(limit)])
     cookies = _cookie_copy(tag)
     jars = [None, cookies] if cookies and _cookies_last(target) else [cookies]
     try:
         for i, jar in enumerate(jars):
             for attempt in range(1, TIKTOK_LINK_ATTEMPTS + 1):
+                remaining(DOWNLOAD_TIMEOUT_S)
                 logger = _QuietLogger()
-                run = {**opts, "logger": logger, **({"cookiefile": jar} if jar else {})}
+                run = {**opts, "logger": logger, **({"cookiefile": jar, "cachedir": False} if jar else {})}
                 try:
                     with yt_dlp.YoutubeDL(run) as ydl:
                         if setup:
                             setup(ydl)
                         return ydl.extract_info(target, download=download)
+                except UserError:
+                    raise
                 except Exception as exc:
                     if attempt < TIKTOK_LINK_ATTEMPTS and _refused_link(exc, target):
                         step(tag, "TikTok refused the download link, retrying with a fresh one",
@@ -616,7 +687,8 @@ def _look_up(videos: list[dict], tag: str) -> int:
     if not videos:
         return 0
     with ThreadPoolExecutor(max_workers=max(1, LIKES_LOOKUP_WORKERS)) as pool:
-        return sum(pool.map(one, enumerate(videos)))
+        futures = [access.submit(pool, one, item) for item in enumerate(videos)]
+        return sum(f.result() for f in futures)
 
 
 def _broken_extractor(url: str) -> Optional[str]:
@@ -854,6 +926,31 @@ def _tiktok_stats(text: str) -> dict:
     return out
 
 
+def _public_https(url: str) -> bool:
+    try:
+        parts = urlparse(url)
+        return (parts.scheme == "https" and parts.username is None and "\\" not in parts.netloc
+                and is_public_host(parts.hostname))
+    except ValueError:
+        return False
+
+
+def _page_text(url: str, headers: dict, timeout: int) -> str:
+    """Check each page redirect before sending a fresh, cookieless request."""
+    for _ in range(5):
+        if not _public_https(url):
+            raise requests.RequestException("Invalid page destination")
+        with requests.get(url, headers=headers, timeout=remaining(timeout), allow_redirects=False) as response:
+            if not response.is_redirect:
+                response.raise_for_status()
+                return response.text
+            try:
+                url = urljoin(url, response.headers["location"])
+            except (ValueError, KeyError):
+                raise requests.RequestException("Invalid page redirect") from None
+    raise requests.TooManyRedirects()
+
+
 def profile_page(url: str) -> dict:
     """What the profile page (https://host/<name>) gives, for platforms whose yt-dlp
     extractor drops it: {avatar?, stats?}. The avatar is TikTok's embedded page JSON
@@ -864,9 +961,7 @@ def profile_page(url: str) -> dict:
     if platform_of(url) not in _AVATAR_PAGES or not name:
         return {}
     try:
-        r = requests.get(f"https://{parts.hostname}/{name}", headers=_BROWSER_HEADERS, timeout=10)
-        r.raise_for_status()
-        text = r.text
+        text = _page_text(f"https://{parts.hostname}/{name}", _BROWSER_HEADERS, 10)
     except requests.RequestException:
         return {}
     out: dict = {}
@@ -894,9 +989,9 @@ def _fetch_image(url: str, max_bytes: int) -> Optional[tuple[str, bytes]]:
     """(content type, bytes) of a public https image of at most max_bytes, else None."""
     try:
         for _ in range(5):  # redirects followed by hand, so each hop gets the same check
-            if not url.startswith("https://") or not is_public_host(urlparse(url).hostname):
+            if not _public_https(url):
                 return None
-            with requests.get(url, headers=_BROWSER_HEADERS, timeout=10, stream=True,
+            with requests.get(url, headers=_BROWSER_HEADERS, timeout=remaining(10), stream=True,
                               allow_redirects=False) as r:
                 if r.is_redirect:
                     url = urljoin(url, r.headers.get("location", ""))
@@ -944,10 +1039,10 @@ def small_image_data_uri(url: str, width: int = LIST_THUMB_WIDTH) -> Optional[st
         return f"data:{kind};base64,{base64.b64encode(body).decode()}"
     try:
         run = subprocess.run(
-            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-frames:v", "1",
+            ["ffmpeg", "-v", "error", "-protocol_whitelist", "pipe", "-i", "pipe:0", "-frames:v", "1",
              "-vf", f"scale={width}:-2:flags=lanczos,format=yuvj420p",
              "-q:v", "5", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"],
-            input=body, capture_output=True, timeout=20)
+            input=body, capture_output=True, timeout=remaining(20))
     except (OSError, subprocess.TimeoutExpired):
         return None
     if run.returncode or not run.stdout or len(run.stdout) > MAX_CARD_IMAGE_BYTES:
@@ -1004,7 +1099,9 @@ def parse_time(value) -> Optional[float]:
             for p in parts:
                 seconds = seconds * 60 + float(p)
         except ValueError:
-            raise UserError(f"Can't read the time {value!r}. Use seconds or h:mm:ss, e.g. 90 or 1:02:30.")
+            raise UserError("Can't read the time. Use seconds or h:mm:ss, e.g. 90 or 1:02:30.")
+    if not math.isfinite(seconds):
+        raise UserError("Pass a finite time in seconds.")
     if seconds < 0:
         raise UserError("Times can't be negative.")
     return seconds
@@ -1028,9 +1125,7 @@ def resolve_section(meta: dict, start: Optional[float], end: Optional[float],
         hits = [c for c in chapters if c["title"].strip().lower() == want] or \
                [c for c in chapters if want in c["title"].lower()]
         if len(hits) != 1:
-            titles = "; ".join(c["title"] for c in chapters[:20])
-            raise UserError(f"{'No' if not hits else 'More than one'} chapter matches "
-                            f"{chapter!r}. Chapters: {titles}")
+            raise UserError("Choose a unique chapter title from video_info.")
         start, end, chapter = hits[0]["start"], hits[0]["end"], hits[0]["title"]
     if start is None and end is None:
         return None
@@ -1084,8 +1179,8 @@ class _TikTokSound(yt_dlp.postprocessor.PostProcessor):
 
 def _audio_length(path: str) -> Optional[float]:
     try:
-        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                              "-of", "csv=p=0", path], capture_output=True, text=True, timeout=30)
+        out = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration",
+                              "-of", "csv=p=0", path], capture_output=True, text=True, timeout=remaining(30))
         return float(out.stdout.strip())
     except (subprocess.TimeoutExpired, ValueError, OSError):
         return None
@@ -1162,10 +1257,10 @@ def _download_audio(url: str, job_id: str, section: Optional[dict], music: bool,
 def cut_clip(src: str, start: float, length: float, out: str) -> Optional[str]:
     """length seconds of src from start, as 44.1 kHz mono 128 kbps MP3 at out. None if
     ffmpeg produced nothing (start past the end of the audio)."""
-    cmd = ["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.2f}", "-t", f"{length:.2f}", "-i", src,
+    cmd = ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-y", "-ss", f"{start:.2f}", "-t", f"{length:.2f}", "-i", src,
            "-ac", "1", "-ar", "44100", "-b:a", "128k", out]
     try:
-        subprocess.run(cmd, capture_output=True, timeout=60)
+        subprocess.run(cmd, capture_output=True, timeout=remaining(60))
     except subprocess.TimeoutExpired:
         return None
     return out if os.path.exists(out) and os.path.getsize(out) > 4096 else None
@@ -1195,6 +1290,8 @@ def _video_stream(url: str, tag: str) -> tuple[dict, dict]:
 def _grab(source: str, t: float, header_arg: str = "") -> Optional[bytes]:
     """One JPEG at t seconds from a URL or file, or None if ffmpeg couldn't read it."""
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{t:.3f}"]
+    protocols = "http,https,tcp,tls,crypto" if source.lower().startswith(("http://", "https://")) else "file,crypto"
+    cmd += ["-protocol_whitelist", protocols]
     if header_arg:
         cmd += ["-headers", header_arg]
     # Longest side at most FRAME_WIDTH, never upscaled: portrait video would otherwise
@@ -1204,7 +1301,7 @@ def _grab(source: str, t: float, header_arg: str = "") -> Optional[bytes]:
     cmd += ["-i", source, "-frames:v", "1", "-vf", fit,
             "-q:v", "4", "-f", "image2", "-c:v", "mjpeg", "pipe:1"]
     try:
-        run = subprocess.run(cmd, capture_output=True, timeout=60)
+        run = subprocess.run(cmd, capture_output=True, timeout=remaining(60))
     except subprocess.TimeoutExpired:
         return None
     return run.stdout if run.returncode == 0 and run.stdout else None
@@ -1243,6 +1340,13 @@ def frames(url: str, times: list[float], tag: str) -> tuple[dict, list[tuple[flo
     http = str(fmt.get("protocol") or "https").startswith("http")
     header_arg = "".join(f"{k}: {v}\r\n" for k, v in headers.items()) if http else ""
     source, out = fmt["url"], []
+    try:
+        parts = urlparse(source)
+        if (parts.scheme not in ("http", "https") or parts.username is not None
+                or "\\" in parts.netloc or not is_public_host(parts.hostname)):
+            raise ValueError
+    except ValueError:
+        raise UserError("Invalid frame stream destination.") from None
     for t in times:
         jpg = _grab(source, t, header_arg if source == fmt["url"] else "")
         if jpg is None and source == fmt["url"]:
@@ -1286,7 +1390,7 @@ def _slide_urls(html: str) -> list[list[str]]:
 def _slide_host_ok(url: str) -> bool:
     parts = urlparse(url)
     return (parts.scheme == "https" and bool(_TIKTOK_IMAGE_HOST_RE.search(parts.hostname or ""))
-            and is_public_host(parts.hostname))
+            and _public_https(url))
 
 
 def _fetch_slide(urls: list[str], path: str) -> Optional[str]:
@@ -1298,7 +1402,7 @@ def _fetch_slide(urls: list[str], path: str) -> Optional[str]:
         if not _slide_host_ok(url):
             continue
         try:
-            with requests.get(url, headers=_TIKTOK_HEADERS, timeout=10, stream=True,
+            with requests.get(url, headers=_TIKTOK_HEADERS, timeout=remaining(10), stream=True,
                               allow_redirects=False) as resp:
                 if resp.status_code != 200:
                     continue
@@ -1339,10 +1443,10 @@ def slides(url: str, which: Optional[list[int]], tag: str) -> tuple[dict, list[t
     meta = probe(url, tag, allow_photo=True)
     parts = urlparse(_tiktok_photo_as_video(url))
     try:
-        page = requests.get(f"https://{parts.hostname}{parts.path}", headers=_TIKTOK_HEADERS, timeout=15)
+        page = _page_text(f"https://{parts.hostname}{parts.path}", _TIKTOK_HEADERS, 15)
     except requests.RequestException:
         raise UserError(_NO_SLIDES)
-    images = _slide_urls(page.text)
+    images = _slide_urls(page)
     out = []
     for n in _pick_slides(which, len(images)):
         path = os.path.join(TMP, f"{tag}-s{n}")
@@ -1355,6 +1459,14 @@ def slides(url: str, which: Optional[list[int]], tag: str) -> tuple[dict, list[t
         out.append((n, jpg, full))
     meta["slide_count"] = len(images)
     return meta, out
+
+
+def with_cleanup(fetch, url, selection, tag):
+    """Cleanup belongs to the worker, which may outlive the requesting client."""
+    try:
+        return fetch(url, selection, tag)
+    finally:
+        cleanup(tag)
 
 
 def cleanup(job_id: str) -> None:
@@ -1408,8 +1520,8 @@ def _failure(exc: Exception, target: str, used_cookies: bool, stale: bool) -> Us
         return _cookie_problem(site, f"The server's {site} cookies have expired, so {site} refused the request.")
     if "http error 403" in str(exc).lower():
         # Read the details fine, refused the file (TikTok's CDN does this without valid
-        # cookies). Keep yt-dlp's words for the admin.
-        log.warning(f"[yt-dlp] {site} refused the download: {log_text(exc, 300)}")
+        # cookies). Keep the category only.
+        log.warning(f"[yt-dlp] {site} refused the download (HTTP 403)")
         if used_cookies:
             return _cookie_problem(site, f"{site} refused the download (HTTP 403) even with the server's "
                                          f"cookies: its {site} cookies are probably missing or expired.")
@@ -1433,6 +1545,6 @@ def humanise(exc: Exception) -> UserError:
     for needles, friendly in _ERROR_RULES:
         if any(n in msg for n in needles):
             return UserError(friendly)
-    # Not a known cause: keep yt-dlp's own words in the log, or nobody can tell what broke.
-    log.warning(f"[yt-dlp] unrecognised error: {log_text(exc, 500)}")
+    # Never forward the extractor exception.
+    log.warning("[yt-dlp] unrecognised error")
     return UserError("Download failed. The platform may be blocking requests; try again later.")
