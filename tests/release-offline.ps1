@@ -18,6 +18,8 @@ try {
     }
     $good = 'sha256:' + ('1' * 64)
     $next = 'sha256:' + ('2' * 64)
+    $originalNet = 'reelsense'
+    $tunnelNets = @('reelsense','other-apps')
     function docker {
         $global:LASTEXITCODE = 0
         $cmd = $args -join ' '
@@ -25,27 +27,65 @@ try {
         if ($cmd -match $script:failure) { $global:LASTEXITCODE = 1; return }
         switch -Regex ($cmd) {
             '^info ' { 'linux' }
-            '^ps ' { if (!$Auth) { 'reelsense-server' } }
+            '^ps ' {
+                if (!$Auth) { 'reelsense-server' }
+                if ($withTunnel) { 'reelsense-tunnel'; 'reelsense-server-auth' }
+            }
+            '^container inspect .*NetworkSettings' {
+                $attached = switch -Regex ($cmd) {
+                    ' (new|reelsense-tunnel)$' {
+                        if ($Mode -eq 'Tunnel') { $replacementNets }
+                        elseif ($cmd -match ' new$') { $createdNet }
+                        else { $tunnelNets }
+                    }
+                    ' reelsense-server-auth$' { 'reelsense-staging' }
+                    ' reelsense-server$' { 'reelsense-prod' }
+                    ' old$' { if ($Mode -eq 'Tunnel') { $tunnelNets } else { $originalNet } }
+                }
+                $map = @{}
+                foreach ($net in $attached) { $map[$net] = @{} }
+                ConvertTo-Json -InputObject $map -Compress
+            }
+            '^container inspect .*Labels' { '{}' }
+            '^container inspect .*Running.* reelsense-tunnel$' { 'true' }
+            '^logs ' { 'Registered tunnel connection' }
             '^container inspect .*\.Id' { 'old' }
             '^container inspect .*Running.* new$' {
-                if ($script:unhealthy) { "${good}:true" } else { "${next}:true" }
+                if ($Mode -eq 'Tunnel') { 'true' }
+                elseif ($Mode -in @('Migrate','RestoreShared')) { "${good}:true" }
+                elseif ($script:unhealthy) { "${good}:true" } else { "${next}:true" }
             }
             '^container inspect .*Image.*Running.* old$' { "${good}:true"; return }
             '^container inspect .*\.Image.* old$' { $good }
             '^container inspect .*Running.* old$' { 'true' }
-            '^container inspect .*Mounts' { '[{"Destination":"/data","Name":"transcribe-mcp-data"}]' }
+            '^container inspect .*Mounts' {
+                if ($Auth) { '[{"Destination":"/data","Name":"transcribe-mcp-auth-data"}]' }
+                else { '[{"Destination":"/data","Name":"transcribe-mcp-data"}]' }
+            }
             '^container inspect .*\.Name' { '/backup' }
             '^image inspect' {
                 if ($cmd -match 'recovery-|sha256:1|reelsense-server$') { $good } else { $next }
             }
-            '^network ls' { 'reelsense' }
+            '^network ls' { 'reelsense'; 'reelsense-prod' }
+            '^network inspect .*Driver' {
+                if ($wrongDriver) { "$($args[-1]):overlay:false" } else { "$($args[-1]):bridge:false" }
+            }
+            '^network inspect .*Containers' {
+                if ($foreignPeer) { '{"other":{"Name":"other"}}' }
+                elseif ($tunnelNets -contains $args[-1]) { '{"abc":{"Name":"reelsense-tunnel"}}' }
+                else { '{}' }
+            }
+            '^network connect ' { $script:tunnelNets += $args[-2] }
             '^run .*--version$' {
                 if ($script:downgrade -and $cmd -match 'sha256:1') { '2026.12.1.12345' }
                 else { '2026.11.4.232659' }
                 return
             }
             '^run ' { 'Image commit=unknown concurrency=2 download_MiB=512 frame_MiB=256'; 'yt-dlp[default,curl-cffi]==2026.1.1' }
-            '^create ' { 'new' }
+            '^create ' {
+                $script:createdNet = $args[([array]::IndexOf($args,'--network') + 1)]
+                'new'
+            }
         }
     }
     function Exercise($operation, $fail, $badHealth, $staging) {
@@ -138,6 +178,86 @@ try {
     Set-Content .env.auth 'DEPLOY_SMOKE=2' -Encoding ASCII
     Exercise Run invalid $false $true
     Assert-True (!$calls) 'invalid smoke flag'
+    foreach ($invalid in 'reelsense','bridge','host','reelsense-prod','reelsense-staging;echo','',
+             "reelsense-staging`nREELSENSE_NETWORK=reelsense-staging") {
+        Set-Content .env.auth "REELSENSE_NETWORK=$invalid" -Encoding ASCII
+        Exercise Run invalid $false $true
+        Assert-True (!$calls) 'network setting accepted'
+    }
+    Set-Content .env.auth 'REELSENSE_NETWORK=reelsense-staging-lab' -Encoding ASCII
+    Exercise Run never $false $true
+    Assert-True ($createdNet -eq 'reelsense-staging-lab') 'custom bridge'
+    Set-Content .env.auth 'REELSENSE_NETWORK=reelsense-staging' -Encoding ASCII
+    $withTunnel = $true
+    Exercise Run migrationRequired $false $true
+    Assert-True (!($calls -match '^(stop|create|network connect) ')) 'implicit migration'
+    $originalNet = @('reelsense','reelsense-staging')
+    Exercise Migrate multiple $false $true
+    Assert-True (!($calls -match '^stop ')) 'dual-homed app accepted'
+    $originalNet = 'reelsense'
+    $wrongDriver = $true
+    Exercise Migrate driver $false $true
+    Assert-True (!($calls -match '^(stop|create|network connect) ')) 'unsupported driver'
+    $wrongDriver = $false
+    $foreignPeer = $true
+    Exercise Migrate occupied $false $true
+    Assert-True (!($calls -match '^(stop|create|network connect) ')) 'foreign peer accepted'
+    $foreignPeer = $false
+    Exercise Migrate '^network connect ' $false $true
+    Assert-True (!($calls -match '^stop ')) 'tunnel failure stopped old app'
+    Exercise Migrate never $false $true
+    Assert-True ($calls -contains 'network connect --gw-priority=-1 reelsense-staging reelsense-tunnel') 'attach staging'
+    Assert-True ($calls -match "^create .*--network reelsense-staging .*transcribe-mcp-auth-data:/data .*$good$") 'image and data'
+    Assert-True (!($calls -match '^(build|network disconnect|.*reelsense-prod) ')) 'unexpected changes'
+    Assert-True ($calls -match '^run --rm --network container:reelsense-tunnel .*reelsense-server-auth') 'origin route'
+    Exercise Migrate '^run --rm --network container:' $false $true
+    Assert-True ($calls -contains 'start old') 'origin route failure did not restore app'
+    $originalNet = 'reelsense-staging'
+    Exercise Migrate never $false $true
+    Assert-True (!($calls -match '^(tag|create|stop|network connect) ')) 'repeat migration'
+    Set-Content .env.auth 'DEPLOYMENT_ENV=staging' -Encoding ASCII
+    foreach ($operation in 'Run','Deploy') {
+        Exercise $operation never $false $true
+        Assert-True ($createdNet -eq 'reelsense-staging') 'shared network regression'
+    }
+    Exercise RestoreShared never $false $true
+    Assert-True ($createdNet -eq 'reelsense') 'explicit rollback'
+    $originalNet = 'reelsense'
+    Exercise RestoreShared never $false $true
+    Assert-True (!($calls -match '^stop ')) 'repeat rollback'
+    Exercise Update never $false $false
+    Assert-True ($createdNet -eq 'reelsense') 'production silently migrated'
+    Add-Content .env 'REELSENSE_NETWORK=reelsense-prod' -Encoding ASCII
+    Exercise Migrate missingTarget $false $false
+    Assert-True (!$calls) 'implicit production target'
+    $Production = $true
+    Exercise Migrate twoTargets $false $true
+    Assert-True (!$calls) 'ambiguous migration target'
+    Exercise Migrate '^start new' $false $false
+    Assert-True ($calls -contains 'start old') 'production migration recovery'
+    Exercise Migrate never $false $false
+    Assert-True ($createdNet -eq 'reelsense-prod') 'production migration'
+    $Production = $false
+    $originalNet = 'reelsense-prod'
+    $tunnelNets = @('reelsense','other-apps','reelsense-staging')
+    Exercise Update absent $false $false
+    Assert-True (!($calls -match '^(stop|network connect) ')) 'silent repair on update'
+    $tunnelNets += 'reelsense-prod'
+    Exercise Update never $false $false
+    Assert-True ($createdNet -eq 'reelsense-prod') 'update rejoined shared'
+    Add-Content .env 'CLOUDFLARE_TUNNEL_TOKEN=TOKEN_MARKER' -Encoding ASCII
+    $replacementNets = @('reelsense')
+    Exercise Tunnel missing $false $false
+    Assert-True (!($calls -match '^(rm -f|rename) old')) 'incomplete replacement retired tunnel'
+    $replacementNets = @('reelsense','other-apps','reelsense-prod','reelsense-staging')
+    Exercise Tunnel '^logs ' $false $false
+    Assert-True (!($calls -match '^(rm -f|rename) old')) 'unregistered connector retired tunnel'
+    Exercise Tunnel never $false $false
+    foreach ($endpoint in 'name=reelsense,gw-priority=1','other-apps','reelsense-prod','reelsense-staging') {
+        Assert-True ($calls -match "--network $endpoint ") 'missing tunnel endpoint'
+    }
+    Assert-True (!($calls -match 'TOKEN_MARKER') -and !$messages.Contains('TOKEN_MARKER')) 'token exposure'
+    Assert-True ($calls -contains 'rm -f old') 'old connector not retired'
     Write-Host 'Offline Windows checks passed.'
 } finally {
     Pop-Location

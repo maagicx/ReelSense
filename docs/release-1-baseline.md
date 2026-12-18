@@ -101,3 +101,9 @@ The operator reported successful Windows staging on 62375c9 with Docker Desktop,
 Final local verification increased the suite from 155 to 165 passing tests. All 165 also passed in a disposable build context with Python audit hooks rejecting socket connections, DNS lookups and datagram sends. This exercises offline behaviour without proving container egress enforcement. The separate MCP contract run passed with all 14 schemas and prior fixture fields preserved. Windows PowerShell 5.1 passed the disposable launcher harness with mocked Docker and curl. No new live deployment or provider testing was performed.
 
 Ready for [operator staging retest](release-1-operations.md#final-staging-retest). Production approval remains pending. See the [Release 2 backlog](release-2-backlog.md).
+
+## SEC-01 network segmentation follow-up
+
+The operator confirmed both Windows application containers shared the tunnel's bridge with unrelated services. The previous application and tunnel launchers hard-coded that bridge. Windows Run, Deploy and Update now share validated per-target network selection. Migration and shared rollback require an explicit target. Migration keeps the running image and named volume and verifies the Docker DNS health route from the tunnel namespace. The connector stays on its shared bridge. Separately invoked connector replacement snapshots memberships and checks registration. The independent Compose project retains its default network.
+
+Offline tests cover staged migration, repeat operation, invalid names and targets, peer rejection, tunnel and origin failures, recovery, connector recreation and persistence across ordinary launches. [Live verification](release-1-networks.md) remains outstanding. SEC-01 remains partial pending connection-time [outbound enforcement](release-1-egress.md).

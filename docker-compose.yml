@@ -8,6 +8,9 @@
 #   docker compose build --build-arg YTDLP_BUILD=$(date +%s) && docker compose up -d
 #   (Windows PowerShell: --build-arg YTDLP_BUILD=$(Get-Date -UFormat %s))
 
+# The Compose project has its own default network and volume. Keep this
+# separate from the Windows multi-application tunnel (release.ps1).
+# Do not enable the tunnel profile on a host with an existing reelsense-tunnel.
 services:
   reelsense:
     build:

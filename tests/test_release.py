@@ -164,9 +164,11 @@ class Deployment(unittest.TestCase):
         steps = ["$previous = Invoke-Engine container inspect", "Invoke-Engine tag $previous $recovery",
                  "Invoke-Engine @probe", "Invoke-Engine @create", "Invoke-Engine stop $old",
                  "Wait-Healthy $new", "sh /app/smoke.sh", "Publish-Extractor $manifest",
-                 "Wait-Healthy $old $previous"]
-        offsets = [script.index(step) for step in steps]
-        self.assertEqual(offsets, sorted(offsets))
+                 "Cutover failed.", "Invoke-Engine start $old", "Wait-Healthy $old $previous"]
+        # A no-op network migration also checks the existing service before cutover.
+        position = 0
+        for step in steps:
+            position = script.index(step, position) + len(step)
         docker = Path("Dockerfile").read_text()
         self.assertIn("--network=none", docker)
         self.assertIn("pip check", docker)

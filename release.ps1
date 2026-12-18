@@ -1,5 +1,6 @@
 # Shared Windows Docker Desktop cutover. Never interpolate .env lines into cmd.exe.
-param([ValidateSet('Run','Update','Deploy')][string]$Mode = 'Run', [switch]$Auth, [switch]$AllowExtractorDowngrade)
+param([ValidateSet('Run','Update','Deploy','Migrate','RestoreShared','Tunnel')][string]$Mode = 'Run', [switch]$Auth,
+      [switch]$Production, [switch]$AllowExtractorDowngrade)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 
@@ -110,7 +111,84 @@ function Publish-Extractor($lines) {
     }
 }
 
+# Only the named application can own its environment's bridge. The shared
+# bridge is selected by legacy state or explicit rollback, never by .env.
+function Get-AppNetwork($path, $stage) {
+    $prefix = if ($stage) { 'reelsense-staging' } else { 'reelsense-prod' }
+    $selected = $null
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $path).Path)) {
+            if ($line -notmatch '^\s*REELSENSE_NETWORK\b') { continue }
+            if ($selected -or $line -cnotmatch "^REELSENSE_NETWORK=($prefix(?:-[a-z0-9][a-z0-9_-]{0,31})?)$") {
+                throw "Set REELSENSE_NETWORK once to $prefix or a valid target-specific name."
+            }
+            $selected = $Matches[1]
+        }
+    }
+    return @{Name=$(if ($selected) { $selected } else { $prefix }); Explicit=[bool]$selected}
+}
+
+function Get-Memberships($id) {
+    $map = Invoke-Engine container inspect --format '{{json .NetworkSettings.Networks}}' $id | ConvertFrom-Json
+    if (!$map) { throw 'Cannot verify Docker network membership.' }
+    foreach ($key in $map.PSObject.Properties.Name) {
+        if ($key -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$') { throw 'Unsupported network name.' }
+        $key
+    }
+}
+
+function Assert-Memberships($id, [string[]]$expected) {
+    $actual = @(Get-Memberships $id)
+    if ($actual.Count -ne $expected.Count -or ($expected | Where-Object { $actual -cnotcontains $_ })) {
+        throw 'Unexpected Docker network membership.'
+    }
+}
+
+function Confirm-Bridge($bridge, $app) {
+    if (@(Invoke-Engine network ls --format '{{.Name}}') -cnotcontains $bridge) {
+        $null = Invoke-Engine network create --driver bridge $bridge
+    }
+    $type = Invoke-Engine network inspect --format '{{.Name}}:{{.Driver}}:{{.Internal}}' $bridge
+    if ($type -cne "${bridge}:bridge:false") { throw 'Expected a user-defined bridge with outbound connectivity.' }
+    if ($bridge -cne 'reelsense') {
+        $peers = Invoke-Engine network inspect --format '{{json .Containers}}' $bridge | ConvertFrom-Json
+        if ($peers) {
+            foreach ($peer in $peers.PSObject.Properties.Value) {
+                if ($peer.Name -cnotin @($app,'reelsense-tunnel')) { throw 'Unexpected peer on dedicated bridge.' }
+            }
+        }
+    }
+}
+
+function Connect-Origin($bridge, $allowConnect) {
+    $tunnel = 'reelsense-tunnel'
+    if ((Invoke-Engine container inspect --format '{{.State.Running}}' $tunnel) -ne 'true') {
+        throw 'Shared tunnel must be running.'
+    }
+    $before = @(Get-Memberships $tunnel)
+    if ($before -cnotcontains 'reelsense') { throw 'Shared tunnel membership missing. Check unrelated routes.' }
+    if ($before -cnotcontains $bridge) {
+        if (!$allowConnect) { throw 'Tunnel membership missing. Use explicit network migration.' }
+        $null = Invoke-Engine network connect --gw-priority=-1 $bridge $tunnel
+        Assert-Memberships $tunnel ($before + $bridge)
+    }
+}
+
+function Test-OriginRoute($app, $imageId) {
+    # Reuse the trusted application image. No env file, mounts or credentials.
+    $check = "import http.client as h; c=h.HTTPConnection('$app',8010,timeout=5); " +
+             "c.request('GET','/healthz'); r=c.getresponse(); " +
+             "raise SystemExit(0 if r.status==200 and r.read(3)==b'ok' else 1)"
+    $null = Invoke-Engine run --rm --network container:reelsense-tunnel --user 10001 --read-only --cap-drop ALL --entrypoint python $imageId -B -c $check
+}
+
 function Start-Release {
+    $moving = $Mode -in @('Migrate','RestoreShared')
+    if ($moving -and ([bool]$Production -eq [bool]$Auth)) {
+        throw 'Select exactly one migration target with -Auth or -Production.'
+    }
+    if (!$moving -and $Production) { throw '-Production only applies to network migration or rollback.' }
+    if ($Mode -eq 'Tunnel') { Start-Tunnel; return }
     $name = 'reelsense-server'
     $image = 'reelsense-server'
     $volume = 'transcribe-mcp-data'
@@ -132,6 +210,8 @@ function Start-Release {
     $envFile = (Resolve-Path -LiteralPath $envFile).Path
     Write-Host "Configuration file: $envFile"
     $options = Get-LaunchOptions $envFile $Auth
+    $config = Get-AppNetwork $envFile $Auth
+    $bridge = $config.Name
     $checkout = Get-Checkout
     $limits = Get-Limits $envFile
     Write-Host "Environment=$($options.Environment) container=$name target=$image host_port=$port"
@@ -156,15 +236,39 @@ function Start-Release {
         if ($Auth -and ($mounts | Where-Object {
             $_.Destination -like '/cookies*' -and $_.Source -notmatch '[\\/]cookies\.auth\.txt$'
         })) { throw 'Existing staging cookie mount is unsafe for rollback. Isolate it before migration.' }
+        $original = @(Get-Memberships $old)
+        if ($original.Count -ne 1 -or $original[0] -cnotin @('reelsense',$config.Name)) {
+            throw 'Unexpected application networks. Check REELSENSE_NETWORK and existing memberships.'
+        }
+        if ($moving -and !$wasRunning) { throw 'Network migration requires a running application.' }
+        if ($Mode -eq 'RestoreShared') { $bridge = 'reelsense' }
+        elseif ($original[0] -ceq 'reelsense' -and !$moving) {
+            if ($config.Explicit) { throw 'Use -Mode Migrate to leave the shared bridge.' }
+            $bridge = 'reelsense'
+            Write-Host 'Legacy shared bridge retained. Schedule explicit migration.'
+        }
+    } elseif ($Mode -eq 'Update' -or $moving) { throw 'Existing container required.' }
+    Write-Host "Application network=$bridge"
+    if ($moving -and $names -cnotcontains 'reelsense-tunnel') { throw 'Expected existing shared tunnel.' }
+    if ($moving -and $original[0] -ceq $bridge) {
+        Confirm-Bridge $bridge $name
+        Connect-Origin $bridge $true
+        Wait-Healthy $old $previous $port
+        Test-OriginRoute $name $previous
+        Write-Host 'Already on requested network.'
+        return
+    }
+
+    if ($old) {
         $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
         $recovery = "${name}:recovery-$stamp-$nonce"
         Invoke-Engine tag $previous $recovery
         if ((Get-ImageId $recovery) -ne $previous) { throw 'Recovery tag verification failed.' }
         Write-Host "Recovery image $recovery = $previous"
-    } elseif ($Mode -eq 'Update') { throw 'No existing container to update.' }
-
+    }
     $source = $image
-    if ($Mode -ne 'Run') {
+    if ($moving) { $source = $previous }
+    elseif ($Mode -ne 'Run') {
         $source = "${name}:candidate"
         $build = @('build','--progress=plain','-t',$source)
         if ($Mode -eq 'Update') { $build += @('--build-arg',"YTDLP_BUILD=$nonce") }
@@ -207,11 +311,10 @@ function Start-Release {
         }
     }
     if ($Mode -eq 'Update') { Write-Host ($manifest -join ' ') }
-    if (@(Invoke-Engine network ls --format '{{.Name}}') -notcontains 'reelsense') {
-        $null = Invoke-Engine network create reelsense
-    }
+    Confirm-Bridge $bridge $name
+    if ($names -ccontains 'reelsense-tunnel') { Connect-Origin $bridge $moving }
     if ($old) { Invoke-Engine tag $previous "${name}:prev" }
-    $create = @('create','--name',"$name-new-$nonce",'--network','reelsense') + $limits + $settings +
+    $create = @('create','--name',"$name-new-$nonce",'--network',$bridge) + $limits + $settings +
               @('-v',"${volume}:/data",'-p',"127.0.0.1:${port}:8010",'--restart','unless-stopped',$candidate)
     $new = Invoke-Engine @create
     try {
@@ -222,6 +325,9 @@ function Start-Release {
         $null = Invoke-Engine rename $new $name
         $null = Invoke-Engine start $new
         Wait-Healthy $new $candidate $port
+        Assert-Memberships $new @($bridge)
+        if ($names -ccontains 'reelsense-tunnel') { Connect-Origin $bridge $false }
+        if ($moving) { Test-OriginRoute $name $candidate }
         if ($Mode -eq 'Deploy' -and $options.Smoke) {
             Write-Host 'Checking public extractor fixture without account cookies.'
             Invoke-Engine exec -u app -e HOME=/home/app -e COOKIE_OWNER_ID= $new sh /app/smoke.sh
@@ -241,6 +347,7 @@ function Start-Release {
                 $null = Invoke-Engine start $old
                 Wait-Healthy $old $previous $port
             }
+            Assert-Memberships $old $original
             Invoke-Engine tag $previous $image
             if ((Get-ImageId $image) -ne $previous) { throw 'Rollback tag verification failed.' }
             Write-Host "Restored $previous"
@@ -249,6 +356,90 @@ function Start-Release {
     }
     if ($old) { $null = Invoke-Engine rm $old }
     Write-Host "Healthy $name running $candidate"
+}
+
+# Explicit tunnel recreation only. Never called by an application deployment.
+function Start-Tunnel {
+    if ($Auth) { throw 'One tunnel serves both targets.' }
+    $token = $null
+    foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath '.env').Path)) {
+        if ($line -notmatch '^\s*CLOUDFLARE_TUNNEL_TOKEN\b') { continue }
+        if ($token -or $line -cnotmatch '^CLOUDFLARE_TUNNEL_TOKEN=([a-zA-Z0-9_+/=-]+)$') {
+            throw 'Invalid or duplicate tunnel token.'
+        }
+        $token = $Matches[1]
+    }
+    if (!$token) { throw 'Missing tunnel token in .env.' }
+    $name = 'reelsense-tunnel'
+    $names = @(Invoke-Engine ps -a --format '{{.Names}}')
+    $prior = $null
+    $networks = @('reelsense')
+    if ($names -ccontains $name) {
+        $prior = Invoke-Engine container inspect --format '{{.Id}}' $name
+        $labels = Invoke-Engine container inspect --format '{{json .Config.Labels}}' $prior | ConvertFrom-Json
+        if ($labels.'com.docker.compose.project') { throw 'Use the original Compose project for this tunnel.' }
+        $networks += @(Get-Memberships $prior)
+    }
+    Confirm-Bridge 'reelsense' $null
+    foreach ($stage in @($false,$true)) {
+        $app = if ($stage) { 'reelsense-server-auth' } else { 'reelsense-server' }
+        $path = if ($stage) { '.env.auth' } else { '.env' }
+        $config = Get-AppNetwork $path $stage
+        if ($names -ccontains $app) {
+            $active = @(Get-Memberships $app)
+            if ($active.Count -ne 1 -or $active[0] -cnotin @('reelsense',$config.Name)) {
+                throw 'Check application network configuration before tunnel recreation.'
+            }
+            $networks += $active
+        } elseif ($config.Explicit) {
+            Confirm-Bridge $config.Name $app
+            $networks += $config.Name
+        }
+    }
+    $networks = @($networks | Select-Object -Unique)
+    Write-Host "Tunnel networks: $($networks -join ', ')"
+    $nonce = [guid]::NewGuid().ToString('N')
+    $command = @('create','--name',"$name-new-$nonce",'--restart','unless-stopped','-e','TUNNEL_TOKEN')
+    foreach ($net in $networks) {
+        $endpoint = if ($net -ceq 'reelsense') { 'name=reelsense,gw-priority=1' } else { $net }
+        $command += @('--network',$endpoint)
+    }
+    $command += @('cloudflare/cloudflared:2026.11.0','tunnel','--no-autoupdate','run')
+    $saved = $env:TUNNEL_TOKEN
+    try {
+        $env:TUNNEL_TOKEN = $token
+        $replacement = Invoke-Engine @command
+    } finally { $env:TUNNEL_TOKEN = $saved }
+    $renamed = $false
+    try {
+        Assert-Memberships $replacement $networks
+        $null = Invoke-Engine start $replacement
+        Assert-Memberships $replacement $networks
+        $ready = $false
+        for ($i=0; $i -lt 30; $i++) {
+            # cloudflared logs to stderr. Never echo the connector log or token.
+            $ErrorActionPreference = 'Continue'
+            $logs = & docker logs --tail 100 $replacement 2>&1
+            $ErrorActionPreference = 'Stop'
+            if ($LASTEXITCODE -eq 0 -and ($logs -match 'Registered tunnel connection')) { $ready = $true; break }
+            Start-Sleep -Seconds 2
+        }
+        if (!$ready -or (Invoke-Engine container inspect --format '{{.State.Running}}' $replacement) -ne 'true') {
+            throw 'Tunnel registration failed.'
+        }
+        if ($prior) {
+            $null = Invoke-Engine rename $prior "$name-old-$nonce"
+            $renamed = $true
+        }
+        $null = Invoke-Engine rename $replacement $name
+        Assert-Memberships $name $networks
+    } catch {
+        $null = Invoke-Engine rm -f $replacement
+        if ($renamed) { $null = Invoke-Engine rename $prior $name }
+        throw 'Tunnel replacement failed. Check the original connector.'
+    }
+    if ($prior) { $null = Invoke-Engine rm -f $prior }
+    Write-Host 'Tunnel registered. Verify all published routes.'
 }
 
 if ($MyInvocation.InvocationName -ne '.') {

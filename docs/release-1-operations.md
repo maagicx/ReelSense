@@ -118,3 +118,7 @@ docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}'
 ```
 
 Protect all container image IDs, both current tags, each target's :prev, the last verified working ID, every operator-protected tag and ID, and unresolved incident backups. Keep the newest three **distinct** recovery image IDs per target in addition to protected images. Sort recovery-YYYYMMDDTHHMMSSZ-nonce tags by UTC tag timestamp. Image creation time can predate recovery. Keep undated, tied or ambiguous entries unless deployment records establish order. Only unprotected older recovery tags are eligible for individual manual review. Recheck references immediately before separately authorised removal by exact tag. Never prune, force removal, delete by ID or remove volumes.
+
+## Windows network segmentation
+
+Follow the [staging-first migration and rollback procedure](release-1-networks.md) from the actual launcher checkout. Ordinary Run, Deploy and Update preserve an existing legacy shared installation until explicit migration. Do not run tunnel.bat during migration. Review the [separate outbound options](release-1-egress.md) before treating SEC-01 as complete.
