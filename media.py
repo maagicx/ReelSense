@@ -6,6 +6,7 @@ Failures surface as UserError with a short message fit for a tool result.
 import base64
 import contextvars
 from contextlib import contextmanager
+import errno
 import functools
 import glob
 import html
@@ -54,6 +55,8 @@ FRAME_SOURCE_HEIGHT = 720  # read frames from a stream no taller than this
 # Fallback when ffmpeg can't read the stream itself (TikTok's CDN wants yt-dlp's TLS
 # impersonation): yt-dlp downloads the whole video, up to this size.
 FRAME_DOWNLOAD_MAX_MB = float(os.environ.get("FRAME_DOWNLOAD_MAX_MB") or 50)
+if not math.isfinite(FRAME_DOWNLOAD_MAX_MB) or FRAME_DOWNLOAD_MAX_MB <= 0:
+    raise ValueError("FRAME_DOWNLOAD_MAX_MB must be positive and finite")
 SLIDE_MAX_MB = float(os.environ.get("SLIDE_MAX_MB") or 15)  # per TikTok slideshow image
 MAX_COMMENTS = int(os.environ.get("MAX_COMMENTS") or 200)
 
@@ -327,8 +330,14 @@ class _QuietLogger:
     (YouTube rotated them), which the error itself doesn't mention."""
     def __init__(self):
         self.stale_cookies = False
+        self.oversize = None
 
-    def debug(self, msg): pass
+    def debug(self, msg):
+        # The HTTP downloader may abort on Content-Length without raising an error.
+        match = re.search(r"File is larger than max-filesize \(([0-9]{1,20}) bytes >", str(msg))
+        if match:
+            self.oversize = int(match[1])
+
     def info(self, msg): pass
     def error(self, msg): pass
 
@@ -350,8 +359,10 @@ def _download_guard(limit):
         remaining(DOWNLOAD_TIMEOUT_S)
         if time.monotonic() >= deadline:
             raise UserError("Download time limit reached.")
-        if (event.get("downloaded_bytes") or 0) > limit:
-            raise UserError("Download size limit reached.")
+        received = event.get("downloaded_bytes") or 0
+        if received > limit:
+            raise UserError(f"Download size limit reached ({limit / 1024**2:g} MiB). "
+                            f"Received at least {received:,} bytes.")
     return check
 
 
@@ -409,7 +420,7 @@ def _refused_link(exc: Exception, target: str) -> bool:
 
 
 def _ytdl(target: str, opts: dict, tag: str, download: bool = False,
-          setup: Optional[Callable[[yt_dlp.YoutubeDL], None]] = None) -> dict:
+          setup: Optional[Callable[[yt_dlp.YoutubeDL], None]] = None, *, video=False) -> dict:
     """yt-dlp's extract_info with the cookie policy, failures as UserError.
 
     Cookies go with every request except YouTube's first try. YouTube rotates the
@@ -438,10 +449,16 @@ def _ytdl(target: str, opts: dict, tag: str, download: bool = False,
                             setup(ydl)
                         result = ydl.extract_info(target, download=download)
                         remaining(JOB_TIMEOUT_S)
+                        if video and download and logger.oversize and logger.oversize > limit:
+                            raise _oversized(logger.oversize, limit)
                         return result
                 except UserError:
                     raise
                 except Exception as exc:
+                    if video and i == len(jars) - 1:
+                        failure = _frame_failure(exc)
+                        if failure:
+                            raise failure from None
                     if attempt < TIKTOK_LINK_ATTEMPTS and _refused_link(exc, target):
                         step(tag, "TikTok refused the download link, retrying with a fresh one",
                              f" ({str(exc)[:200]})")
@@ -1288,7 +1305,7 @@ def _video_stream(url: str, tag: str) -> tuple[dict, dict]:
     if _is_tiktok_photo(url):
         raise UserError("This is a TikTok photo (slideshow) post: it has no video. "
                         "Use get_frames without timestamps to see its slides.")
-    info = _ytdl(url, opts, f"{tag}-frames")
+    info = _ytdl(url, opts, f"{tag}-frames", video=True)
     if info.get("_type") == "playlist":
         raise UserError("That URL is a playlist or channel. Pass a single video link.")
     fmt = next((f for f in info.get("requested_formats") or [] if f.get("vcodec") not in (None, "none")), info)
@@ -1313,23 +1330,96 @@ def _grab(source: str, t: float, header_arg: str = "") -> Optional[bytes]:
     try:
         run = subprocess.run(cmd, capture_output=True, timeout=remaining(60))
     except subprocess.TimeoutExpired:
+        remaining(60)
+        if not source.lower().startswith(("http://", "https://")):
+            raise UserError("Frame processing timed out.") from None
         return None
     return run.stdout if run.returncode == 0 and run.stdout else None
 
 
+def _frame_failure(exc):
+    message = str(exc).lower()
+    if (getattr(exc, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", -1))
+            or "no space left on device" in message or "disk quota exceeded" in message):
+        return UserError("Insufficient temporary storage for frames.")
+    if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) or "timed out" in message:
+        return UserError("Frame processing timed out.")
+    if "no video formats" in message or "requested format is not available" in message:
+        return UserError("No suitable video format for frame extraction.")
+    return None
+
+
+def _oversized(size, limit):
+    return UserError(f"Frame source is {size:,} bytes ({size / 1024**2:.2f} MiB), "
+                     f"over the effective {limit / 1024**2:g} MiB download limit.")
+
+
+def _frame_format(formats, limit):
+    """yt-dlp supplies formats in increasing preference. Estimates cannot prove oversize."""
+    videos = [f for f in reversed(formats) if f.get("vcodec") != "none" and not f.get("has_drm")
+              and f.get("url") and f.get("protocol") != "mhtml"]
+    if not videos:
+        raise UserError("No suitable video format for frame extraction.")
+    unknown = []
+    for fmt in videos:
+        size = fmt.get("filesize")
+        if not size:
+            unknown.append(fmt)
+        elif size <= limit:
+            return fmt
+    if unknown:
+        return next((f for f in unknown if (f.get("filesize_approx") or 0) <= limit), unknown[-1])
+    raise _oversized(min(f["filesize"] for f in videos), limit)
+
+
+def _validate_frame_source(source):
+    try:
+        parts = urlparse(source)
+        if (parts.scheme not in ("http", "https") or parts.username is not None
+                or "\\" in parts.netloc or not is_public_host(parts.hostname)):
+            raise ValueError
+    except ValueError:
+        raise UserError("Invalid frame stream destination.") from None
+
+
 def _download_video(url: str, tag: str) -> str:
-    """The whole ≤FRAME_SOURCE_HEIGHT video via yt-dlp's own downloader, capped at
-    FRAME_DOWNLOAD_MAX_MB. Removed by cleanup(tag)."""
-    opts = {**_base_opts(url), "format": "bv*/b",
+    """Fallback download, independently checked before decoding."""
+    limit = int(min(FRAME_DOWNLOAD_MAX_MB, DOWNLOAD_MAX_MB) * 1024**2)
+    selected_size = None
+
+    def select(ctx):
+        nonlocal selected_size
+        fmt = _frame_format(ctx["formats"], limit)
+        _validate_frame_source(fmt["url"])
+        selected_size = fmt.get("filesize")
+        yield fmt
+
+    opts = {**_base_opts(url), "format": select,
             "format_sort": [f"res:{FRAME_SOURCE_HEIGHT}", "vcodec:h264"],
-            "max_filesize": int(FRAME_DOWNLOAD_MAX_MB * 1024 * 1024),
+            "max_filesize": limit,
             "outtmpl": os.path.join(TMP, f"{tag}.%(ext)s")}
-    _ytdl(url, opts, tag, download=True)
+    try:
+        info = _ytdl(url, opts, tag, download=True, video=True)
+    except OSError as exc:
+        raise _frame_failure(exc) or UserError("Frame download failed.") from None
+    if not info:
+        raise UserError("Frame download failed.")
     files = [f for f in glob.glob(os.path.join(TMP, f"{glob.escape(tag)}.*"))
-             if not f.endswith((".part", ".txt", ".ytdl"))]
+             if re.fullmatch(r"[a-zA-Z0-9]+", os.path.basename(f)[len(tag) + 1:])
+             and not f.endswith((".part", ".txt", ".ytdl")) and os.path.isfile(f)
+             and not os.path.islink(f)]
     if not files:
-        raise UserError(f"The video is over {FRAME_DOWNLOAD_MAX_MB:.0f} MB, too big to take frames "
-                        "from on this platform.")
+        size = selected_size or info.get("filesize")
+        if size and size > limit:
+            raise _oversized(size, limit)
+        detail = f"Reported size: {size:,} bytes." if size else "Source size unknown."
+        raise UserError(f"Frame download produced no output file. {detail}")
+    actual = os.path.getsize(files[0])
+    if actual > limit:
+        _rm(files[0])
+        raise _oversized(actual, limit)
+    if not actual:
+        raise UserError("Frame download failed (empty file).")
     return files[0]
 
 
@@ -1350,13 +1440,7 @@ def frames(url: str, times: list[float], tag: str) -> tuple[dict, list[tuple[flo
     http = str(fmt.get("protocol") or "https").startswith("http")
     header_arg = "".join(f"{k}: {v}\r\n" for k, v in headers.items()) if http else ""
     source, out = fmt["url"], []
-    try:
-        parts = urlparse(source)
-        if (parts.scheme not in ("http", "https") or parts.username is not None
-                or "\\" in parts.netloc or not is_public_host(parts.hostname)):
-            raise ValueError
-    except ValueError:
-        raise UserError("Invalid frame stream destination.") from None
+    _validate_frame_source(source)
     for t in times:
         jpg = _grab(source, t, header_arg if source == fmt["url"] else "")
         if jpg is None and source == fmt["url"]:
@@ -1476,6 +1560,8 @@ def with_cleanup(fetch, url, selection, tag):
     """Cleanup belongs to the worker, which may outlive the requesting client."""
     try:
         return fetch(url, selection, tag)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise _frame_failure(exc) or UserError("Frame processing failed.") from None
     finally:
         cleanup(tag)
 

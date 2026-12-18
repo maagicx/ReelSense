@@ -10,7 +10,10 @@
 
 services:
   reelsense:
-    build: .
+    build:
+      context: .
+      args:
+        GIT_SHA: "${GIT_SHA:-}"
     init: true
     logging:
       driver: json-file

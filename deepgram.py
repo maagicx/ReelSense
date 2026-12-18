@@ -5,6 +5,8 @@ from typing import Optional
 
 import requests
 
+import telemetry
+
 from media import UserError, clip, remaining, retry_delay
 
 API_URL = "https://api.deepgram.com/v1/listen"
@@ -42,7 +44,9 @@ def transcribe(path: str, language: Optional[str] = None) -> dict:
     for attempt in range(ATTEMPTS):
         try:
             with open(path, "rb") as f:
-                resp = requests.post(API_URL, params=params, headers=headers, data=f, timeout=remaining(TIMEOUT_S))
+                timeout = remaining(TIMEOUT_S)
+                telemetry.mark(transcription_provider_called=True)
+                resp = requests.post(API_URL, params=params, headers=headers, data=f, timeout=timeout)
         except requests.RequestException:
             resp = None
         if resp is not None and resp.status_code < 500 and resp.status_code != 429:
@@ -142,7 +146,7 @@ def _label_speakers(segments: list[dict]) -> int:
     spoke so a solo video reads as before. Returns the speaker count (0 if not diarised)."""
     found = {s["speaker"] for s in segments if "speaker" in s}
     for s in segments:
-        if len(found) > 1:
+        if len(found) > 1 and s.get("speaker") is not None:
             s["speaker"] += 1
         else:
             s.pop("speaker", None)
@@ -156,7 +160,10 @@ def _speaker_transcript(alt: dict) -> str:
         text = " ".join(s["text"].strip() for s in p["sentences"] if (s.get("text") or "").strip())
         if not text:
             continue
-        if p.get("speaker") != last:
+        if p.get("speaker") is None:
+            blocks.append(text)
+            last = None
+        elif p["speaker"] != last:
             blocks.append(f"Speaker {p.get('speaker', 0) + 1}: {text}")
             last = p.get("speaker")
         else:
@@ -170,6 +177,7 @@ def shape(body: dict) -> dict:
     alt = (channel.get("alternatives") or [{}])[0]
     # One segment per sentence: utterances alone split on every short pause ("safe,").
     segments = _sentences(alt) or _merged_utterances(results.get("utterances") or [])
+    fully_labelled = bool(segments) and all(s.get("speaker") is not None for s in segments)
     speakers = _label_speakers(segments)
     # smart_format paragraphs give the readable text, with paragraph breaks. With diarize
     # on Deepgram's own paragraph text says "Speaker 0:" even for one voice, so several
@@ -191,6 +199,7 @@ def shape(body: dict) -> dict:
         "language": channel.get("detected_language") if transcript else None,
         "audio_s": round((body.get("metadata") or {}).get("duration") or 0, 1),
     }
+    result["speaker_count"] = speakers if fully_labelled else None
     if speakers > 1:
         result["speakers"] = speakers
     if not transcript:

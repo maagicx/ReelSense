@@ -51,13 +51,14 @@ class Launch(unittest.TestCase):
             env = dict(os.environ, FASTMCP_HOME=home, AUTH_PROVIDER="google", AUTH_CLIENT_ID="fixture",
                        AUTH_CLIENT_SECRET="fixture", ALLOWED_USERS="fixture@example.org",
                        DEEPGRAM_API_KEY="fixture", MCP_JWT_SIGNING_KEY="x"*40,
-                       PORT="8010", PUBLIC_URL="https://example.org")
+                       PORT="8010", CONCURRENCY="2", FRAME_DOWNLOAD_MAX_MB="256", DOWNLOAD_MAX_MB="512", PUBLIC_URL="https://example.org")
             code = """
 from unittest.mock import patch
 import tempfile
 import preflight
 with tempfile.TemporaryFile() as f, patch.object(tempfile, "TemporaryFile", return_value=f):
     preflight.validate()
+    assert preflight.display_settings().endswith("concurrency=2 download_MiB=512 frame_MiB=256.0")
 """
             subprocess.run([sys.executable, "-c", code], env=env, timeout=30, check=True)
 

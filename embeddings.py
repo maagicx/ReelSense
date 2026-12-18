@@ -20,6 +20,7 @@ from typing import Iterator, Optional
 
 import requests
 
+import telemetry
 import transcript_cache
 from media import remaining
 
@@ -51,7 +52,9 @@ def _normalise(vec: list[float]) -> list[float]:
 def _request(texts: list[str], input_type: str) -> tuple[list[list[float]], int]:
     """(vectors in input order, tokens billed)."""
     try:
-        resp = requests.post(URL, timeout=remaining(TIMEOUT_S), headers={"Authorization": f"Bearer {API_KEY}"},
+        timeout = remaining(TIMEOUT_S)
+        telemetry.mark(embedding_provider_called=True)
+        resp = requests.post(URL, timeout=timeout, headers={"Authorization": f"Bearer {API_KEY}"},
                              json={"input": texts, "model": MODEL, "input_type": input_type,
                                    "output_dimension": DIMENSION})
     except requests.RequestException as exc:

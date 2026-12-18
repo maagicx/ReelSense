@@ -73,3 +73,31 @@ All 155 Python tests passed, up from 148. The separate Windows PowerShell 5.1 mo
 A and B overlap existing timed speaker segments, chapters, metadata, keyword and optional semantic matching in find_on_screen. No dedicated transcript search, export, comparisons or evidence tool is registered. C already has frame grabs, photo slides and fallback sampling, without OCR, scene or QR processing. D has health, help and per-user usage but no administrator dashboard. E has temporary caches only. F has single-job polling without a batch, list, retry or cancellation API. G uses Deepgram directly with no local provider. Keep the proposed module split and storage changes deferred. No scale evidence calls for a database change.
 
 The plan's arithmetic totals 26–41 days including 3–5 for Release 1. For planning allow roughly 6–10 engineering days for Release 1 including host policy, two deployment paths and lifecycle tests, plus operator validation time. This estimate assumes an available disposable Linux and Docker Desktop test environment.
+
+## Final Release 1 remediation after 62375c9
+
+The operator reported successful Windows staging on 62375c9 with Docker Desktop, tunnel, Entra, 14 tools, health/help, YouTube discovery and comments, short TikTok links, frames, Nova-3, automatic language detection and visual JPEG delivery. Same-user transcript reuse preserved segments and timestamps. Initial and cached calls took 15.60 and 4.20 seconds respectively and each used one slot. Raising the frame fallback from 50 to 256 MiB resolved both failures on the 14-minute TikTok. Semantic matching missed the exact slide. These results predate this patch.
+
+| Finding | Final application assessment | Verification still required |
+| --- | --- | --- |
+| SEC-01 | Partial. The fallback now validates the selected stream destination too. Direct URL and protocol checks pass. | Enforce and test outbound isolation for redirects, nested playlists, DNS changes, extractor and ffmpeg traffic. |
+| SEC-02 | Exact caller opt-in, jar snapshots, worker reset and anonymous staging pass offline. | Verify actual mounts and two identities. |
+| SEC-03 | Global and frame limits combine, smaller formats are selected, completed bytes checked and failed work cleaned up. | Measure concurrent peaks, partial transfer overhead and OOM behaviour. |
+| SEC-04 | Private scope, session fingerprint, fresh access probe and TTL remain enforced. Added optional speaker count to compatible payloads. | Cross-user denial and expiry on a disposable volume. |
+| SEC-05 | Deferred. Hourly admission still counts hits. HTTP attempt flags cannot establish charges or reserve spend. | Limit provider exposure pending atomic controls. |
+| SEC-06 | Normal pins, approval override, downgrade guard and candidate checks remain. Build identity is separate from dependency provenance. | Audit resolved manifests, base image and OS packages. |
+| SEC-07 | Sanitised error categories and allowlisted diagnostics pass marker tests. | Inspect host, proxy and rotated logs. |
+| SEC-08 | Untrusted-data instructions, text rendering and link checks retained. | Review actual MCP clients and malicious content handling. |
+| SEC-09 | Admission, fairness, rejection, cancellation and background capacity tests pass. Health now distinguishes active and waiting work. | Observe disconnects under load. |
+| SEC-10 | Read expiry and bounded idle cleanup pass without changing usage records. | Check persistence and idle cleanup on a disposable copy. |
+| REV-01 | Mocked image identity, health and extractor failures restore the original. Dated independent recovery tags have a manual retention policy. | Rehearse live rollback on an isolated engine. |
+| REV-02 | Preflight precedes stop. Absolute file path and safe effective settings are visible. | Compare actual image, checkout and volume. |
+| REV-03 | Target-specific cookies and anonymous Deploy smoke pass harness tests. | Check staging without its jar. |
+| REV-04 | RS_ checks retained. Invalid environment, smoke and nonpositive or nonfinite frame settings rejected. | Rehearse rejected configuration without downtime. |
+| REV-05 | Kept 50 MiB default. Two 256 MiB fallbacks alone require up to 512 MiB for final files. | Repeat the load protocol with staging limits. |
+| REV-06 | Update promotion and rollback tests remain green. Deploy smoke defaults on and never promotes a refresh. | Compare versions after a real rebuild. |
+| REV-07 | Timeouts distinguished from storage and format failures. Deadlines remain cooperative. | Measure late workers, subprocess termination and scratch reclamation. |
+
+Final local verification increased the suite from 155 to 165 passing tests. All 165 also passed in a disposable build context with Python audit hooks rejecting socket connections, DNS lookups and datagram sends. This exercises offline behaviour without proving container egress enforcement. The separate MCP contract run passed with all 14 schemas and prior fixture fields preserved. Windows PowerShell 5.1 passed the disposable launcher harness with mocked Docker and curl. No new live deployment or provider testing was performed.
+
+Ready for [operator staging retest](release-1-operations.md#final-staging-retest). Production approval remains pending. See the [Release 2 backlog](release-2-backlog.md).

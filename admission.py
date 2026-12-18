@@ -29,6 +29,10 @@ class Admission:
         self.queue = OrderedDict()
         self.running = 0
 
+    @property
+    def waiting(self):
+        return max(0, self.counts.total() - self.running)
+
     def _dispatch(self):
         while self.queue and self.running < self.capacity:
             user, line = self.queue.popitem(last=False)

@@ -16,7 +16,7 @@ PATH = os.environ.get("TRANSCRIPT_CACHE_PATH") or os.path.join(
     os.environ.get("FASTMCP_HOME") or os.environ.get("TMP_DIR", "/tmp"), "transcript_cache.sqlite")
 TTL_S = int(os.environ.get("TRANSCRIPT_CACHE_TTL_S") or 7 * 86400)
 # What deepgram.transcribe returns, without anything about the video itself.
-FIELDS = ("transcript", "segments", "language", "audio_s", "speakers", "note")
+FIELDS = ("transcript", "segments", "language", "audio_s", "speakers", "speaker_count", "note")
 
 log = logging.getLogger("transcribe-mcp")
 _lock = threading.Lock()

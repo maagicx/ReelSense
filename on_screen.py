@@ -7,7 +7,10 @@ by embeddings, plus the keyword score, falling back to keywords alone when embed
 fail). find() takes the matcher to use; MATCHER is the default."""
 import logging
 import re
+
 from typing import Callable, Optional, Protocol
+
+import telemetry
 
 log = logging.getLogger("transcribe-mcp")
 
@@ -61,6 +64,7 @@ class KeywordMatcher:
     (the phrase itself)."""
 
     def match(self, query: str, segments: list[dict]) -> list[tuple[int, float]]:
+        telemetry.mark(matching_method="keyword" if segments else None)
         want = list(dict.fromkeys(terms(query)))
         if not want:
             return []
@@ -104,6 +108,7 @@ class HybridMatcher:
         except Exception as exc:  # any failure: keywords alone, the tool still answers
             log.warning("[embed] falling back to keywords")
             return list(by_keyword.items())
+        telemetry.mark(matching_method="meaning+keyword")
         sims = [sum(a * b for a, b in zip(q, v)) for v in lines]
         best = max(sims)
         floor = max(self.min_score, best - self.margin)
@@ -167,7 +172,7 @@ def fallback_times(duration: Optional[float], n: int) -> list[float]:
 
 def find(query: str, segments: list[dict], duration: Optional[float], max_frames: int,
          offset: float, matcher: Optional[Matcher] = None) -> tuple[list[dict], bool]:
-    """(matches, fallback). matches are [{start, end, text, speaker?, frame_time}] in time
+    """(matches, fallback). matches are [{start, end, text, speaker?, score, frame_time}] in time
     order, one frame each. With nothing matching, fallback is True and matches is empty:
     take fallback_times instead."""
     hits = (matcher or MATCHER).match(query, segments)
@@ -179,7 +184,7 @@ def find(query: str, segments: list[dict], duration: Optional[float], max_frames
         if any(abs(t - u) < MIN_FRAME_GAP_S for u in taken):
             continue  # two moments clamped onto the same picture
         taken.append(t)
-        match = {"start": span["start"], "end": span["end"], "text": span["text"]}
+        match = {"score": span["score"], "start": span["start"], "end": span["end"], "text": span["text"]}
         if "speaker" in span:
             match["speaker"] = span["speaker"]
         match["frame_time"] = t

@@ -26,13 +26,17 @@ RUN if [ "$YTDLP_BUILD" = 0 ]; then \
         pip install --no-cache-dir -c requirements.txt --pre "yt-dlp[default,curl-cffi]"; \
     fi && pip check && pip freeze > /app/resolved.txt
 
-COPY preflight.py server.py access.py admission.py cache_maintenance.py media.py deepgram.py consent_page.py signin.py pipeline.py transcript_cache.py on_screen.py embeddings.py ./
+COPY build_info.py telemetry.py preflight.py server.py access.py admission.py cache_maintenance.py media.py deepgram.py consent_page.py signin.py pipeline.py transcript_cache.py on_screen.py embeddings.py ./
 COPY music_id/ ./music_id/
 COPY static/ ./static/
 COPY entrypoint.sh /entrypoint.sh
 COPY smoke.sh ./
 RUN --network=none --mount=type=bind,source=.,target=/check \
     cd /check && python -m unittest discover tests
+
+# Keep Git history and the host environment out of the image.
+ARG GIT_SHA
+RUN --network=none python build_info.py
 
 # OAuth client registrations and encrypted session tokens live here; run.bat mounts a
 # named volume so rebuilds and update.bat don't sign everyone out.

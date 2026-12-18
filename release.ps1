@@ -47,6 +47,39 @@ function Get-Limits($file) {
       '--tmpfs',"/scratch:rw,nosuid,nodev,noexec,size=$($values.RS_SCRATCH),uid=10001,gid=10001,mode=0700")
 }
 
+function Get-LaunchOptions($path, $stage) {
+    $environment = if ($stage) { 'staging' } else { 'production' }
+    $smoke = '1'
+    $seen = @{}
+    foreach ($line in [IO.File]::ReadAllLines($path)) {
+        if ($line -notmatch '^\s*(DEPLOYMENT_ENV|DEPLOY_SMOKE)\b') { continue }
+        if ($line -cnotmatch '^(DEPLOYMENT_ENV|DEPLOY_SMOKE)=(.*)$') { throw 'Malformed deployment option.' }
+        $key = $Matches[1]
+        $value = $Matches[2]
+        if ($seen[$key]) { throw "Duplicate $key." }
+        $seen[$key] = $true
+        if ($key -eq 'DEPLOYMENT_ENV') {
+            if ($value -cne $environment) { throw "Expected DEPLOYMENT_ENV=$environment for this target." }
+        } else {
+            if ($value -cnotmatch '^[01]$') { throw 'DEPLOY_SMOKE must be 0 or 1.' }
+            $smoke = $value
+        }
+    }
+    return @{Environment=$environment; Smoke=($smoke -eq '1')}
+}
+
+function Get-Checkout {
+    $result = @{Branch='unknown'; Commit='unknown'}
+    if ((Test-Path -LiteralPath '.git') -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        $ErrorActionPreference = 'Continue'
+        $sha = & git rev-parse --verify HEAD 2>$null
+        if ($LASTEXITCODE -eq 0 -and $sha -cmatch '^[a-f0-9]{40}$') { $result.Commit = $sha }
+        $branch = & git branch --show-current 2>$null
+        if ($LASTEXITCODE -eq 0 -and $branch -cmatch '^[A-Za-z0-9._/-]{1,120}$') { $result.Branch = $branch }
+    }
+    return $result
+}
+
 function Get-ImageId($ref) {
     $id = Invoke-Engine image inspect --format '{{.Id}}' $ref
     if ($id -cnotmatch '^sha256:[0-9a-f]{64}$') { throw 'Invalid image ID.' }
@@ -96,7 +129,14 @@ function Start-Release {
         $port = 8011
     }
     if (!(Test-Path -LiteralPath $envFile -PathType Leaf)) { throw "Missing $envFile." }
+    $envFile = (Resolve-Path -LiteralPath $envFile).Path
+    Write-Host "Configuration file: $envFile"
+    $options = Get-LaunchOptions $envFile $Auth
+    $checkout = Get-Checkout
     $limits = Get-Limits $envFile
+    Write-Host "Environment=$($options.Environment) container=$name target=$image host_port=$port"
+    Write-Host "Checkout branch=$($checkout.Branch) commit=$($checkout.Commit)"
+    Write-Host "Docker limits: $($limits -join ' ')"
     $null = Get-Command curl.exe
     if ((Invoke-Engine info --format '{{.OSType}}') -ne 'linux') { throw 'Docker Linux containers required.' }
     $names = @(Invoke-Engine ps -a --format '{{.Names}}')
@@ -116,7 +156,8 @@ function Start-Release {
         if ($Auth -and ($mounts | Where-Object {
             $_.Destination -like '/cookies*' -and $_.Source -notmatch '[\\/]cookies\.auth\.txt$'
         })) { throw 'Existing staging cookie mount is unsafe for rollback. Isolate it before migration.' }
-        $recovery = "${name}:recovery-$nonce"
+        $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
+        $recovery = "${name}:recovery-$stamp-$nonce"
         Invoke-Engine tag $previous $recovery
         if ((Get-ImageId $recovery) -ne $previous) { throw 'Recovery tag verification failed.' }
         Write-Host "Recovery image $recovery = $previous"
@@ -127,6 +168,7 @@ function Start-Release {
         $source = "${name}:candidate"
         $build = @('build','--progress=plain','-t',$source)
         if ($Mode -eq 'Update') { $build += @('--build-arg',"YTDLP_BUILD=$nonce") }
+        if ($checkout.Commit -ne 'unknown') { $build += @('--build-arg',"GIT_SHA=$($checkout.Commit)") }
         & docker @build .
         if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed.' }
     }
@@ -138,11 +180,18 @@ function Start-Release {
                       '-e','COOKIES_FILE=/cookies/cookies.txt')
     }
 
+    $settings += @('-e',"DEPLOYMENT_ENV=$($options.Environment)")
     # No service port, OAuth volume or provider traffic during validation.
     $probe = @('run','--rm','--network','none') + $limits + $settings +
              @('--user','10001','--entrypoint','python',$candidate,'/app/preflight.py')
     try { $manifest = @(Invoke-Engine @probe) }
     catch { throw "Preflight failed. Check $envFile, Docker resources and image compatibility." }
+    if ($manifest.Count -and $manifest[0] -cmatch '^Image commit=([0-9a-f]{40}|unknown) concurrency=[0-9]+ download_MiB=[0-9]+ frame_MiB=[0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?$') {
+        Write-Host $manifest[0]
+        $manifest = @($manifest | Select-Object -Skip 1)
+    } else {
+        Write-Host 'Older image: build metadata and effective frame limit unavailable. Rebuild to enable.'
+    }
     if ($manifest.Count -lt 1 -or $manifest[0] -notlike 'yt-dlp*==*') { throw 'Invalid extractor manifest.' }
     foreach ($line in $manifest) {
         if ($line -cnotmatch '^[a-z0-9-]+(\[default,curl-cffi\])?==[0-9][a-zA-Z0-9.]+$') {
@@ -173,7 +222,10 @@ function Start-Release {
         $null = Invoke-Engine rename $new $name
         $null = Invoke-Engine start $new
         Wait-Healthy $new $candidate $port
-        if ($Mode -eq 'Update') {
+        if ($Mode -eq 'Deploy' -and $options.Smoke) {
+            Write-Host 'Checking public extractor fixture without account cookies.'
+            Invoke-Engine exec -u app -e HOME=/home/app -e COOKIE_OWNER_ID= $new sh /app/smoke.sh
+        } elseif ($Mode -eq 'Update') {
             Invoke-Engine exec -u app -e HOME=/home/app $new sh /app/smoke.sh
         }
         Invoke-Engine tag $candidate $image

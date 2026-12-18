@@ -47,6 +47,8 @@ from starlette.responses import FileResponse, HTMLResponse, PlainTextResponse
 
 import access
 import admission
+import build_info
+import telemetry
 import cache_maintenance
 import consent_page
 import deepgram
@@ -69,6 +71,8 @@ def _fail(msg: str) -> None:
     sys.exit(1)
 
 
+STARTED = time.monotonic()
+BUILD = build_info.identity()
 PORT = _env_int("PORT", 8010)
 CONCURRENCY = _env_int("CONCURRENCY", 2)
 MAX_DURATION_S = _env_int("MAX_DURATION_S", 7200)
@@ -235,9 +239,14 @@ def _run_job(jid: str, name: str, url: str, language: Optional[str],
     progress = JOBS.progress(jid)
     token = media.track(progress)
     try:
-        result = pipeline.transcribe_cached(url, jid, language, start, end, chapter, MAX_DURATION_S)
+        started = time.monotonic()
+        with telemetry.capture() as observed:
+            result = pipeline.transcribe_cached(url, jid, language, start, end, chapter, MAX_DURATION_S)
         cached = result.pop("cached", False)
-        result = {**result, "steps": list(progress.steps), "status": "done"}
+        result = {**result, **observed, "cache_hit": cached,
+                  "processing_duration_ms": telemetry.duration(started),
+                  "speaker_count": result.get("speaker_count", result.get("speakers")),
+                  "steps": list(progress.steps), "status": "done"}
         JOBS.finish(jid, status="done", result=result)
         return result
     except Exception as exc:
@@ -247,8 +256,10 @@ def _run_job(jid: str, name: str, url: str, language: Optional[str],
             log.info(f"[{jid}] failed: user error")
         else:
             log.error(f"[{jid}] unexpected failure")
-        JOBS.finish(jid, status="error", error=err)
-        return {"status": "error", "error": err, "steps": list(progress.steps)}
+        failure = {**observed, "status": "error", "error": err, "steps": list(progress.steps),
+                   "processing_duration_ms": telemetry.duration(started), "speaker_count": None}
+        JOBS.finish(jid, status="error", error=err, failure=failure)
+        return failure
     finally:
         media.untrack(token)
         media.cleanup(jid)
@@ -494,7 +505,7 @@ async def transcribe_video(url: str, ctx: Context, language: Optional[str] = Non
     result = await _await_job(fut, ctx, JOBS.progress(jid))
     if result is None:
         return {
-            "job_id": jid,
+            **telemetry.unknown(), "job_id": jid,
             "status": "running",
             "message": "Still transcribing. Call get_transcript with this job_id in a minute.",
         }
@@ -528,8 +539,8 @@ async def get_transcript(job_id: str, full: bool = False, segments: bool = False
     if job["status"] == "done":
         return await admission.offload(_video_result, job["result"], full, segments)
     if job["status"] == "error":
-        return {"status": "error", "error": job["error"], "steps": list(job["progress"].steps)}
-    return {"job_id": job_id, "status": "running", "elapsed_s": int(time.time() - job["started"]),
+        return job.get("failure") or {"status": "error", "error": job["error"], "steps": list(job["progress"].steps)}
+    return {**telemetry.unknown(), "job_id": job_id, "status": "running", "elapsed_s": int(time.time() - job["started"]),
             "now": job["progress"].status(), "steps": list(job["progress"].steps)}
 
 
@@ -808,6 +819,16 @@ async def find_on_screen(url: str, query: str, ctx: Context, max_frames: int = 5
     def error(msg: str) -> ToolResult:
         return ToolResult(content=[TextContent(type="text", text=f"Error: {msg}")], is_error=True)
 
+    def work_error(msg, result, matching=None):
+        details = {key: result.get(key) for key in telemetry.unknown()}
+        if matching:
+            for key in ("matching_method", "embedding_provider_called"):
+                details[key] = matching[key]
+        details["processing_duration_ms"] = telemetry.duration(started)
+        return ToolResult(content=[TextContent(type="text", text=f"Error: {msg}")],
+                          structured_content=details, is_error=True)
+
+    started = time.monotonic()
     query = (query or "").strip()[:200]
     if not query:
         return error("query is empty: say what to look for, e.g. \"pricing table\".")
@@ -822,31 +843,35 @@ async def find_on_screen(url: str, query: str, ctx: Context, max_frames: int = 5
     jid = JOBS.create(uid)
     result = await _await_job(access.submit(POOL, _run_job, jid, name, url, None), ctx, JOBS.progress(jid))
     if result is None:
-        text = json.dumps({"job_id": jid, "status": "running", "message": (
+        text = json.dumps({**telemetry.unknown(), "job_id": jid, "status": "running", "message": (
             "Still transcribing (a long video). Call find_on_screen again with the same arguments "
             "in a minute: the transcript is kept, so it won't be transcribed again.")})
         return ToolResult(content=[TextContent(type="text", text=text)])
     if result.get("status") == "error":
         steps = "; ".join(result.get("steps") or [])
-        return error(result["error"] + (f" (steps: {steps})" if steps else ""))
+        return work_error(result["error"] + (f" (steps: {steps})" if steps else ""), result)
 
     segments = result.get("segments") or []
     duration = result.get("duration") or (segments[-1]["end"] if segments else None)
-    matches, fallback = await admission.offload(
-        on_screen.find, query, segments, duration, max_frames, offset, ON_SCREEN_MATCHER)
+    with telemetry.capture() as observed:
+        matches, fallback = await admission.offload(
+            on_screen.find, query, segments, duration, max_frames, offset, ON_SCREEN_MATCHER)
     times = [m["frame_time"] for m in matches] or on_screen.fallback_times(duration, max_frames)
     tag = f"os-{uuid.uuid4().hex[:8]}"
     try:
         frame_meta, grabbed = await admission.offload(media.with_cleanup, media.frames, url, times, tag)
     except UserError as exc:
         log.info(f"[mcp] {access.pseudonym()} on_screen {_safe_platform(result.get('platform'))} frames error {int((time.time() - t0) * 1000)}ms")
-        return error(str(exc))
+        return work_error(str(exc), result, observed)
 
     view = _model_view(result)
     transcript_lines = view.pop("transcript", "")
     view.pop("segments", None)
     view.pop("status", None)
-    view.update(query=query, match_method=MATCH_METHOD, matches=matches, fallback=fallback)
+    view.update(query=query, match_method=MATCH_METHOD, matches=matches, fallback=fallback,
+                matching_method=observed["matching_method"],
+                embedding_provider_called=observed["embedding_provider_called"],
+                processing_duration_ms=telemetry.duration(started))
     if fallback and not segments:
         view["note"] = ("No speech in this video, so there was nothing to match. The frames below "
                         "are evenly spaced through the video, not tied to the query.")
@@ -1454,6 +1479,20 @@ def health() -> dict:
     and who you are signed in as."""
     return {
         "user": _caller()[1],
+        "application_version": build_info.VERSION,
+        **BUILD,
+        "deployment_env": build_info.environment(),
+        "uptime_s": int(time.monotonic() - STARTED),
+        "active_jobs": QUEUE.running,
+        "waiting_jobs": QUEUE.waiting,
+        "cache_policy": access.POLICY,
+        "download_max_mb": media.DOWNLOAD_MAX_MB,
+        "audio_max_mb": media.AUDIO_MAX_MB,
+        "frame_download_max_mb": media.FRAME_DOWNLOAD_MAX_MB,
+        "effective_frame_download_max_mb": min(media.DOWNLOAD_MAX_MB, media.FRAME_DOWNLOAD_MAX_MB),
+        "slide_max_mb": media.SLIDE_MAX_MB,
+        "max_frames": media.MAX_FRAMES,
+        "frame_width": media.FRAME_WIDTH,
         "yt_dlp": yt_dlp.version.__version__,
         "deepgram_model": deepgram.MODEL,
         "diarize": deepgram.DIARIZE,

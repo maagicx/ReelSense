@@ -20,7 +20,8 @@ Windows accepts positive decimal CPU counts from 0.01 with at most four integral
 | RS_MEMORY | 6g | Total memory including tmpfs use |
 | RS_PIDS | 256 | Process and thread ceiling |
 | RS_SCRATCH | 2g | Disposable RAM-backed /scratch, separate from /data |
-| DOWNLOAD_MAX_MB | 512 | yt-dlp source cap. Existing 50 MB frame fallback and 200 MB converted audio limits remain |
+| DOWNLOAD_MAX_MB | 512 | yt-dlp source cap. Converted audio has a separate 200 MiB limit |
+| FRAME_DOWNLOAD_MAX_MB | 50 | Whole-video frame fallback in MiB, capped by DOWNLOAD_MAX_MB. Staging uses 256 |
 | DOWNLOAD_TIMEOUT_S | 900 | Download progress deadline in seconds |
 | JOB_TIMEOUT_S | 1800 | Cooperative processing budget in seconds |
 | CONCURRENCY | 2 | Existing worker setting now also limits active media and lookup calls |
@@ -63,6 +64,57 @@ Windows compares the installed yt-dlp versions in both images before replacing a
 
 ## Rollback
 
-Before cutover the launcher reads the actual container image ID and stores it as a unique recovery tag printed in the console or update.log. It also preserves :prev. The candidate is created before the old container stops. The original container is retained under a temporary name until the candidate passes image and health checks, plus smoke and lock promotion on update. Failure removes only the candidate and restores the original container with its existing configuration and volume. A previously running container must pass health and image identity verification. An originally stopped container remains stopped. The launcher returns failure even after successful restoration. First installation has no automatic rollback target.
+Before cutover the launcher reads the actual container image ID and stores it as a unique recovery tag printed in the console or update.log. It also preserves :prev. The candidate is created before the old container stops. The original container is retained under a temporary name until the candidate passes image and health checks, plus anonymous smoke on Deploy when enabled and smoke and lock promotion on Update. Failure removes only the candidate and restores the original container with its existing configuration and volume. A previously running container must pass health and image identity verification. An originally stopped container remains stopped. The launcher returns failure even after successful restoration. First installation has no automatic rollback target.
 
 For interrupted recovery inspect container names, IDs, mounts and the saved recovery tag before proceeding. Restore the retained original container if present. Otherwise tag the recorded recovery image as reelsense-server (or reelsense-server:auth) and use the matching launcher revision and configuration. Older images without preflight.py need their matching launcher. Disable cookie mounts before reverting to a version without credential isolation. Restore the corresponding extractor pins explicitly. For Compose retain and tag the original image independently before deployment, then restore it with `docker compose up -d --no-build --force-recreate reelsense` in the original project. Never delete the data volume. Do not overwrite newer billing records with old backups. Keep recovery tags until verification, then review their disk usage.
+
+## Final staging retest
+
+Only the operator runs these commands on AI-Agent. From the actual staging checkout verify the expected revision and absolute file location. Do not print the environment file or unfiltered Docker inspection output.
+
+```powershell
+git branch --show-current
+git status --short
+git pull --ff-only origin release/1-security-hardening
+git rev-parse HEAD
+Resolve-Path .\.env.auth
+powershell.exe -NoProfile -File .\tests\release-offline.ps1
+docker inspect --format '{{.Id}} {{.Image}} {{range .Mounts}}{{.Name}} {{.Destination}} {{end}}' reelsense-server-auth
+```
+
+Stop before pulling if the branch differs or the checkout has unexpected changes. Compare HEAD with the approved SHA. Follow the backup and drain procedure above. Set these lines once in the checkout's .env.auth, preserving Entra configuration, keys, limits and storage. A file in the parent directory has no effect.
+
+```dotenv
+DEPLOYMENT_ENV=staging
+FRAME_DOWNLOAD_MAX_MB=256
+DEPLOY_SMOKE=1
+```
+
+For this revision use Deploy with **-Auth** to build and test the staging image. The plain deploy.bat targets production. Deploy resolves one public fixture without cookies or paid providers. Network or platform refusal can cause rollback. Setting DEPLOY_SMOKE=0 explicitly skips that check. The Run path skips both build and smoke. For subsequent configuration-only changes use `.\run.bat auth` after confirming the existing :auth tag is the intended image. This replaces the staging container and keeps its named volume. Production can later use DEPLOYMENT_ENV=production in .env under separate approval.
+
+```powershell
+powershell.exe -NoProfile -File .\release.ps1 -Mode Deploy -Auth
+if ($LASTEXITCODE -ne 0) { throw 'Check rollback before continuing' }
+curl.exe -fsS http://127.0.0.1:8011/healthz
+docker inspect --format '{{.Image}} {{.State.OOMKilled}} {{range .Mounts}}{{.Name}} {{.Destination}} {{end}}' reelsense-server-auth
+docker image inspect --format '{{.Id}}' reelsense-server:auth
+docker stats --no-stream reelsense-server-auth
+docker exec reelsense-server-auth df -h /scratch
+```
+
+- Verify the printed path, staging target, port 8011, checkout and image SHA, Docker limits, concurrency, global and effective frame limits. Compare image IDs and confirm transcribe-mcp-auth-data at /data. Verify public health returns only ok through the tunnel.
+- Recheck Entra session continuity, denied caller, 14 tools, help and authenticated health. Check UTC date, uptime increasing, private cache and 256 MiB effective fallback. Recheck metadata, comments, short links and frames including the 14-minute case.
+- Use mocked providers on a disposable copy for uncached and repeated requests, visual ranking, provider failure, quota use and partial diarization. Any live provider calls require separate approval. Check matching scores, actual fallback method, JPEG delivery and identical cached segments. Check cross-user denial, cookie absence and expiry.
+- Exercise two jobs plus a waiter, cancellation and cleanup. Sample stats and scratch repeatedly during and after load. The reported 8 CPUs and 15.09 GB are shared engine capacity. Check concurrent services, OOM events, logs, rotation, deadlines and disk headroom. Repeat failure rehearsals and outbound isolation checks above on a disposable engine. Record actual recovery IDs and OAuth continuity before approving production.
+
+## Recovery tag retention
+
+No automatic deletion. Pause scheduled updates and review each target separately after verification.
+
+```powershell
+docker ps -a --no-trunc --format '{{.ID}} {{.Names}}'
+docker ps -aq | ForEach-Object { docker inspect --format '{{.Image}}' $_ }
+docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}'
+```
+
+Protect all container image IDs, both current tags, each target's :prev, the last verified working ID, every operator-protected tag and ID, and unresolved incident backups. Keep the newest three **distinct** recovery image IDs per target in addition to protected images. Sort recovery-YYYYMMDDTHHMMSSZ-nonce tags by UTC tag timestamp. Image creation time can predate recovery. Keep undated, tied or ambiguous entries unless deployment records establish order. Only unprotected older recovery tags are eligible for individual manual review. Recheck references immediately before separately authorised removal by exact tag. Never prune, force removal, delete by ID or remove volumes.

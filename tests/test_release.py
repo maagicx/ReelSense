@@ -216,7 +216,7 @@ class Workload(unittest.IsolatedAsyncioTestCase):
             def failed(url, selection, tag):
                 Path(tmp, tag + ".part").write_text("partial")
                 raise OSError(28, "no space")
-            with self.assertRaises(OSError):
+            with self.assertRaisesRegex(media.UserError, "Insufficient temporary storage"):
                 media.with_cleanup(failed, "url", [], "job")
             self.assertFalse(list(Path(tmp).iterdir()))
 

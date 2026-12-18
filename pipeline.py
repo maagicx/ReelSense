@@ -6,6 +6,7 @@ from typing import Optional
 import access
 import deepgram
 import media
+import telemetry
 import transcript_cache
 from media import UserError
 
@@ -41,9 +42,11 @@ def transcribe_cached(url: str, tag: str, language: Optional[str] = None,
         public = meta.get("availability") == "public" and video_key.startswith("Youtube:")
         cache_key = transcript_cache.key(video_key, language, public=public)
     if cache_key and (hit := transcript_cache.get(cache_key)):
+        telemetry.mark(cache_hit=True)
         media.step(tag, "transcript from cache")
         return {**meta, **hit, "cached": True}
     t0 = time.time()
+    telemetry.mark(cache_hit=False)
     media.doing("downloading the audio")
     path = media.download_audio(url, tag, section)
     media.step(tag, f"downloaded audio: {media.file_mb(path)}{', section only' if section else ''} ({media.since(t0)})")

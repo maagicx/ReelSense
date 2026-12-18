@@ -23,6 +23,18 @@ def validate():
         server.build_app()
 
 
+def display_settings():
+    # Machine-readable allowlist for the Windows launcher. No environment dump.
+    import build_info
+    import media
+    import server
+
+    commit = build_info.identity()["git_commit"] or "unknown"
+    effective = min(media.DOWNLOAD_MAX_MB, media.FRAME_DOWNLOAD_MAX_MB)
+    return (f"Image commit={commit} concurrency={server.CONCURRENCY} "
+            f"download_MiB={media.DOWNLOAD_MAX_MB} frame_MiB={effective}")
+
+
 def extractor_versions():
     for line in Path("extractor.lock").read_text().splitlines():
         package = line.split("==")[0]
@@ -32,4 +44,5 @@ def extractor_versions():
 if __name__ == "__main__":
     with contextlib.redirect_stdout(io.StringIO()):
         validate()
+    print(display_settings())
     print(*extractor_versions(), sep="\n")
