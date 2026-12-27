@@ -58,7 +58,7 @@ The original Windows deployment saved a mutable tag and removed the old containe
 
 | Review | Implemented and verified offline | Pending runtime evidence |
 |---|---|---|
-| REV-01 | release.ps1 replaces duplicated cutover logic and limits.bat. Actual container image ID, independent recovery tag and retained original container. Simulated health, identity and smoke failures restore the intended image. | Rehearse on an isolated Docker engine with disposable OAuth state. |
+| REV-01 | release.ps1 replaces duplicated cutover logic and limits.bat. Actual container image ID, independent recovery tag and retained original container. Simulated health, identity and smoke failures restore the intended image. | Disposable Desktop rehearsal passed with persistent transcript state. OAuth rollback remains untested. |
 | REV-02 | Docker readiness, expected volume, image and offline app checks plus candidate creation precede service stop. Mock failures leave the service running. | Port binding, real identity provider and Docker Desktop runtime. |
 | REV-03 | Production cookies.txt and staging cookies.auth.txt are separate. Mocked missing staging file forces anonymous mode. Ignore rules updated. | Inspect real mounts and owner grants. |
 | REV-04 | Typed Windows checks reject malformed or duplicate RS_ settings and invalid scratch/memory combinations before stop. | Confirm effective Docker quotas. Direct Compose requires separate operator validation. |
@@ -80,30 +80,119 @@ The operator reported successful Windows staging on 62375c9 with Docker Desktop,
 
 | Finding | Final application assessment | Verification still required |
 | --- | --- | --- |
-| SEC-01 | Partial. The fallback now validates the selected stream destination too. Direct URL and protocol checks pass. | Enforce and test outbound isolation for redirects, nested playlists, DNS changes, extractor and ffmpeg traffic. |
+| SEC-01 | Integrated AI-Agent v2 passed. Mandatory per-container rules, unprivileged init, fail-closed startup, dual-stack denials, guarded restart and both rollback paths exercised. | Live staging approval and retest with Entra and Cloudflare. Compose needs its own verification before any Compose rollout. |
 | SEC-02 | Exact caller opt-in, jar snapshots, worker reset and anonymous staging pass offline. | Verify actual mounts and two identities. |
-| SEC-03 | Global and frame limits combine, smaller formats are selected, completed bytes checked and failed work cleaned up. | Measure concurrent peaks, partial transfer overhead and OOM behaviour. |
-| SEC-04 | Private scope, session fingerprint, fresh access probe and TTL remain enforced. Added optional speaker count to compatible payloads. | Cross-user denial and expiry on a disposable volume. |
+| SEC-03 | Global and frame limits combine, smaller formats are selected, completed bytes checked and failed work cleaned up. | Desktop peaks accepted with no OOM kills. Real fragment overhead and forced OOM remain untested. |
+| SEC-04 | Private scope, session fingerprint, fresh access probe and TTL remain enforced. Added optional speaker count to compatible payloads. | Private scope and reuse passed in the lab. Verify TTL expiry separately. |
 | SEC-05 | Deferred. Hourly admission still counts hits. HTTP attempt flags cannot establish charges or reserve spend. | Limit provider exposure pending atomic controls. |
 | SEC-06 | Normal pins, approval override, downgrade guard and candidate checks remain. Build identity is separate from dependency provenance. | Audit resolved manifests, base image and OS packages. |
 | SEC-07 | Sanitised error categories and allowlisted diagnostics pass marker tests. | Inspect host, proxy and rotated logs. |
 | SEC-08 | Untrusted-data instructions, text rendering and link checks retained. | Review actual MCP clients and malicious content handling. |
-| SEC-09 | Admission, fairness, rejection, cancellation and background capacity tests pass. Health now distinguishes active and waiting work. | Observe disconnects under load. |
+| SEC-09 | Admission, fairness, rejection, cancellation and background capacity tests pass. Health now distinguishes active and waiting work. | Desktop saturation, overflow rejection and disconnect recovery passed. |
 | SEC-10 | Read expiry and bounded idle cleanup pass without changing usage records. | Check persistence and idle cleanup on a disposable copy. |
-| REV-01 | Mocked image identity, health and extractor failures restore the original. Dated independent recovery tags have a manual retention policy. | Rehearse live rollback on an isolated engine. |
-| REV-02 | Preflight precedes stop. Absolute file path and safe effective settings are visible. | Compare actual image, checkout and volume. |
+| REV-01 | Mocked image identity, health and extractor failures restore the original. Dated independent recovery tags have a manual retention policy. | All four disposable Desktop cases passed, including exact restoration on both faults. |
+| REV-02 | Preflight precedes stop. Absolute file path and safe effective settings are visible. | Disposable preflight rejection passed. Check actual paths on any future approved cutover. |
 | REV-03 | Target-specific cookies and anonymous Deploy smoke pass harness tests. | Check staging without its jar. |
 | REV-04 | RS_ checks retained. Invalid environment, smoke and nonpositive or nonfinite frame settings rejected. | Rehearse rejected configuration without downtime. |
-| REV-05 | Kept 50 MiB default. Two 256 MiB fallbacks alone require up to 512 MiB for final files. | Repeat the load protocol with staging limits. |
+| REV-05 | Kept 50 MiB default. Two 256 MiB fallbacks alone require up to 512 MiB for final files. | Desktop workload passed. PID peak unavailable. Retain current limits. |
 | REV-06 | Update promotion and rollback tests remain green. Deploy smoke defaults on and never promotes a refresh. | Compare versions after a real rebuild. |
-| REV-07 | Timeouts distinguished from storage and format failures. Deadlines remain cooperative. | Measure late workers, subprocess termination and scratch reclamation. |
+| REV-07 | Timeouts distinguished from storage and format failures. Deadlines remain cooperative. | Deadline and disconnect recovery passed. Hard subprocess termination remains unproven. |
 
 Final local verification increased the suite from 155 to 165 passing tests. All 165 also passed in a disposable build context with Python audit hooks rejecting socket connections, DNS lookups and datagram sends. This exercises offline behaviour without proving container egress enforcement. The separate MCP contract run passed with all 14 schemas and prior fixture fields preserved. Windows PowerShell 5.1 passed the disposable launcher harness with mocked Docker and curl. No new live deployment or provider testing was performed.
 
-Ready for [operator staging retest](release-1-operations.md#final-staging-retest). Production approval remains pending. See the [Release 2 backlog](release-2-backlog.md).
+See the [integrated acceptance record](release-1-integrated-lab.md#v2-acceptance). Production approval remains pending. See the [Release 2 backlog](release-2-backlog.md).
 
 ## SEC-01 network segmentation follow-up
 
 The operator confirmed both Windows application containers shared the tunnel's bridge with unrelated services. The previous application and tunnel launchers hard-coded that bridge. Windows Run, Deploy and Update now share validated per-target network selection. Migration and shared rollback require an explicit target. Migration keeps the running image and named volume and verifies the Docker DNS health route from the tunnel namespace. The connector stays on its shared bridge. Separately invoked connector replacement snapshots memberships and checks registration. The independent Compose project retains its default network.
 
-Offline tests cover staged migration, repeat operation, invalid names and targets, peer rejection, tunnel and origin failures, recovery, connector recreation and persistence across ordinary launches. [Live verification](release-1-networks.md) remains outstanding. SEC-01 remains partial pending connection-time [outbound enforcement](release-1-egress.md).
+Offline tests cover staged migration, repeat operation, invalid names and targets, peer rejection, tunnel and origin failures, recovery, connector recreation and persistence across ordinary launches. The operator subsequently verified the staging migration. Production migration remains unapproved.
+
+### Staging network acceptance
+
+| Live check | Operator evidence |
+| --- | --- |
+| Segmentation | Staging isolation and gateway priorities verified. Production and unrelated containers unchanged. |
+| Ingress and access | External health returned OK. Authenticated MCP worked. Unauthenticated MCP returned HTTP 401 with a Bearer challenge. |
+| Application connectivity | Cached and fresh transcription worked, including Deepgram Nova-3. Outbound internet connectivity confirmed. |
+
+### Staging persistence accepted on 05bada55ccbf424eb263afb6ba732df09c9f8d63
+
+The operator completed steps A through D. Repeat migration was idempotent. Normal staging deployment passed 168 tests and extractor smoke. Network isolation, gateway priorities, the persistent volume, OAuth session continuity, authenticated MCP health, local health and external health passed. Production, tunnel and unrelated container identities stayed unchanged. Production migration and merge remain unapproved.
+
+The earlier successful cached and fresh calls predate this deployment. A retained volume alone does not prove a transcript survived. The [read-only probe](release-1-verification.md) subsequently provided retention evidence, recorded below. No paid request is required.
+
+### Concurrent workload evidence
+
+The local Linux exercise used a temporary filesystem, synthetic byte loads and a separate two-second FFmpeg fixture. It used the real admission, progress guard, JPEG, clip and cleanup functions. Each of seven runs held ten waiters, rejected one overflow call, cancelled one waiter, drained the remainder and admitted a recovery call. No test job files or reservations remained. The one-worker runs used capacity one. The two-worker runs used capacity two.
+
+| Synthetic source per worker | One worker, allocated MiB | Two workers, allocated MiB |
+| --- | ---: | ---: |
+| 64 MiB | 64.14 | 128.16 |
+| 256 MiB | 256.14 | 512.16 |
+| 512 MiB | 512.14 | 1024.16 |
+| 512 MiB plus 200 MiB output padding | Unmeasured | 1424.16 |
+
+The largest observed footprint would leave about 624 MiB on an otherwise empty 2 GiB scratch mount. This measures allocated test files at overlap. It excludes realistic download fragments, provider uploads, the live server and production contention. Local cgroup peak counters were unavailable. A separate injected ENOSPC regression passed. Actual constrained tmpfs exhaustion, Docker Desktop cgroup headroom, disconnects and live worker deadlines remain outstanding. Keep the current limits pending those checks.
+
+After adding operator probes, 172 local Python tests passed in normal and socket-restricted runs, including four new probe regressions. MCP contracts passed separately. These results are independent of the 168 tests on the deployed revision.
+
+SEC-01 remains partial. Successful public outbound connections do not establish denial of private destinations. Verify [outbound enforcement](release-1-egress.md) on disposable infrastructure before expanding access.
+
+## Historical checkpoint — 18 December 2026
+
+Resume on `release/1-security-hardening` at published and deployed staging revision `05bada55ccbf424eb263afb6ba732df09c9f8d63`. Staging deployment persistence passed. Cached transcript retention was pending at that checkpoint. See the [next-session handover](release-1-verification.md#next-session-handover) before running any commands. Earlier pending assessments below describe their respective revisions.
+
+The local verification work is uncommitted. Preserve this file, `docs/release-1-verification.md`, `tests/retention_probe.py`, `tests/release_workload.py` and `tests/test_release_evidence.py`. The pre-existing untracked `docs/ReelSense-Agent-Plan.md` stays separate. No runtime or launcher change is pending from this verification stage.
+
+## Staging MCP follow-up — 19 December 2026
+
+Authenticated staging health confirmed 05bada5, private caching, concurrency two and zero active and waiting jobs. Two full requests for the 19-second public smoke fixture hit the cache with identical four segments and no provider attempts. Processing took 2,427 and 2,663 ms. One 0–10 second section bypassed cache, reported a transcription provider attempt and returned three segments for 10.1 seconds of audio in 14,758 ms processing time. Billing was not measured. The requests were submitted concurrently but the health sample missed active work, so simultaneous server execution remains unverified. The first cache hit established prior availability. Subsequent operator evidence follows.
+
+
+### Full-video retention and idle baseline accepted — 19 December 2026
+
+The operator confirmed a historical TTL of 604800 seconds. Both unexpired segment sets (2 of 2) had inferred write times before deployment. The inference uses expiry minus the historical TTL and assumes a consistent clock. Authenticated post-deployment testing of the public YouTube fixture jNQXAC9IVRw returned cache_hit=true and transcription_provider_called=false. Together these establish retention and reuse at the service level. Aggregate counts cannot tie an individual database row to that video or establish billing.
+
+| Staging idle measurement | Operator result |
+| --- | --- |
+| Memory | 149 MiB of 6 GiB |
+| CPU | 0.29% with a four-core limit |
+| Tasks | 6 of 256 |
+| Scratch | 0 of 2 GiB |
+| OOMKilled / RestartCount | false / 0 |
+
+### Partial transcription cost assessment
+
+The operator's two identical 60–80 s requests for UF8uR6Z6KLc each reported a cache miss and Deepgram attempt. This matches the policy introduced in 4902857. See pipeline.transcribe_cached, media.resolve_section, transcript_cache.key and CachedTranscriptReuse.test_section_is_not_cached. A new local regression repeats the same range and a chapter with identical bounds. All four calls performed download and transcription with no cache read or write under the private policy, retaining the video-relative timestamps. The earlier test covered a partial call followed by a whole-video call.
+
+The existing cache key has no section bounds. Removing the bypass alone risks serving a clip as a whole transcript or the wrong section. A full cache entry also cannot safely be sliced as an equivalent result without handling sentence boundaries, speaker labels and language detection. Even explicitly specifying start=0 creates a section. Chapters resolve to sections before cache selection.
+
+Two requested 20 s clips represent 40 s of requested processing. Exact reuse could avoid one download, conversion and provider operation (20 requested seconds, 50% for this pair). Request attempts and nominal durations cannot establish billed units or a monetary saving. Each accepted request still consumes a slot. Repeated calls add queue occupancy and network time. The observed 10 s partial and cached full-video timings above are different workloads and cannot quantify the repeat's latency penalty.
+
+Recommendation pending review: keep the current policy for this release. If approved separately, use a distinct bounded, expiring exact-section cache keyed by stable resolved time bounds plus existing caller/session, video, model and language scope. Probe access first, rebuild the requested chapter metadata and apply timestamp offsets only once. Exclude unstable live windows and unknown bounds. Limit fragment proliferation and test concurrent duplicate requests, isolation, expiry, revocation and disabled caching. No runtime, billing or quota policy changed.
+
+### Isolated resource verification — 19 December 2026
+
+[Reproducible procedure](release-1-verification.md#isolated-linux-results). Local network-isolated Linux cgroup tests passed for two active jobs, ten waiting, overflow, queued cancellation, scratch cleanup and recovery. Ten consecutive maximum-padding runs in one cgroup peaked at 1470.71 MiB and 139 tasks. A 96 MiB private tmpfs produced real ENOSPC, returned to zero usage and handled another two-worker exercise. All measured groups recorded zero OOM events, OOM kills and task-limit hits. A separate two-thread cancellation regression held slots through worker cleanup. Both normal and isolated network namespace runs passed 174 tests locally. No new paid tests were needed.
+
+Current evidence supports retaining the existing limits for staging. Full Docker Desktop server load with real fragments, upload buffering, MCP disconnects, process deadlines and recovery remains outstanding on isolated infrastructure. Production, connector, rollback rehearsal and SEC-01 enforcement remain separate gates.
+
+### Desktop application workload and rollback — prepared 19 December 2026
+
+Partial transcription caching has been deferred to the [Release 2 backlog](release-2-backlog.md). No cache or quota behaviour changed.
+
+The isolated local Linux run used the application HTTP server, MCP tools, admission and workers, synthetic identity and media inputs, real FFmpeg, a loopback provider stub and private SQLite. It observed two active and ten waiting requests, rejection of overflow, 12 completions, per-user cache isolation, a forced deadline, client disconnect and recovery, and retention after process restart. Synthetic HTTP 503 and smoke failure injection worked. Overlapping scratch allocations reached 1,424 MiB. The local cgroup peaked at 1,670,774,784 bytes and 154 tasks with zero OOM events or task-limit hits. The normal and network-isolated Python suites passed 176 tests each. The Windows PowerShell 5.1 harness with mocked Docker passed both scripts, including a low-memory refusal.
+
+**Accepted on AI-Agent.** Both [diagnostics-v3 exercises](release-1-verification.md#diagnostics-v3-acceptance-on-ai-agent) passed under cgroup v1 with exit 0 and cleanup. Retain concurrency two. This supersedes the earlier workload and rollback action items. SEC-01 remains partial. The [outbound assessment](release-1-egress.md) and [isolated capability pilot](release-1-egress-pilot.md) are complete.
+
+### SEC-01 integration development — 24 December 2026
+
+Operator-reported AI-Agent Docker Desktop 29.10.2 cgroup v1 pilot accepted alongside local Desktop 29.6.1 cgroup v2. See [pilot evidence](release-1-egress-pilot.md). Integration development only is approved.
+
+190/190 Python regressions passed normally and 190/190 in a network namespace. The separate MCP contract test passed. The real integrated rules denied 19 controlled TCP cases in an isolated Linux namespace and the UDP startup canary was denied. Windows PowerShell 5.1 launcher and image lifecycle mocks passed. Local Docker Desktop was unavailable for the integrated image and was left stopped. No new cgroup-specific code. [Disposable image checks and staging procedure](release-1-egress-staging.md) await review. No new deployment or live protection is claimed.
+
+
+### Integrated acceptance — 27 December 2026
+
+[AI-Agent v2](release-1-integrated-lab.md#v2-acceptance) passed under operator supervision. Run `rs-integrated-f80ba4d42b2642c89de99128a3113323` used source SHA-256 `f7fccbbc89a87e7da58172fc4497701a6357cbad1f83c26ff6d907b8e26e4308`. The result supersedes the open disposable checks above. No route exceptions or resource changes are indicated. [Staging cutover](release-1-egress-staging.md) requires separate approval, including explicit acceptance of legacy recovery. Production remains outside this change.

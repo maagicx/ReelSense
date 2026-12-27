@@ -63,6 +63,15 @@ try {
                 else { '[{"Destination":"/data","Name":"transcribe-mcp-data"}]' }
             }
             '^container inspect .*\.Name' { '/backup' }
+            '^image inspect .*Config.Labels' {
+                if (($legacyOld -and $args[-1] -eq $good) -or ($legacyNew -and $args[-1] -eq $next)) { '{}' }
+                else { '{"reelsense.egress":"v1"}' }
+                return
+            }
+            '^(exec|run) .*egress_guard.py check$' {
+                if ($badProof -and $cmd -match '^run ') { 'wrong' } else { 'reelsense-egress-v1' }
+                return
+            }
             '^image inspect' {
                 if ($cmd -match 'recovery-|sha256:1|reelsense-server$') { $good } else { $next }
             }
@@ -95,7 +104,7 @@ try {
         $script:failure = $fail
         $script:unhealthy = $badHealth
         $rejected = $false
-        try { $script:messages = (Start-Release 6>&1 | Out-String) }
+        try { $script:messages = (Start-Release 6>&1 | Out-String -Width 4096) }
         catch {
             $rejected = $true
             if (!$fail -or $fail -eq 'never' -and !$badHealth) { throw }
@@ -120,6 +129,23 @@ try {
         Exercise Deploy $failure $false $false
         Assert-True (!($calls -match '^(stop|rm|rename) ')) 'service touched on preflight failure'
     }
+    foreach ($failure in '^exec -u app old .*egress_guard.py check$', '^run .*egress_guard.py check$', 'badProof', 'legacyNew', 'legacyOld') {
+        $badProof = $failure -eq 'badProof'
+        $legacyNew = $failure -eq 'legacyNew'
+        $legacyOld = $failure -eq 'legacyOld'
+        Exercise Deploy $failure $false $false
+        Assert-True (!($calls -match '^(stop|create|rm|rename) ')) 'egress refusal after disruption'
+    }
+    $AllowLegacyRollback = $true
+    Exercise Deploy '^exec -u app new .*egress_guard.py check' $false $false
+    Assert-True (($calls -contains 'start old') -and !($calls -match '^exec -u app old ')) 'first rollback'
+    $legacyOld = $false
+    $AllowLegacyRollback = $false
+    Exercise Deploy '^exec -u app new .*egress_guard.py check' $false $false
+    Assert-True (@($calls -match '^exec -u app old .*egress_guard.py check').Count -eq 2) 'rollback egress verification'
+    Assert-True ($calls -match '^create .*--cap-drop ALL .*--cap-add NET_ADMIN ') 'missing runtime policy'
+    Assert-True (!($calls -match '^create .*--init')) 'privileged reaper'
+    Assert-True (!($calls -match '^run .* -v .*egress_guard.py check')) 'mounted guard probe'
     $script:downgrade = $true
     Exercise Deploy mismatch $false $false
     Assert-True (!($calls -match '^stop ')) 'silent downgrade'
@@ -131,20 +157,20 @@ try {
     Exercise Deploy httpFailure $false $false
     Assert-True ($calls -contains 'start old') 'HTTP failure rollback'
     $script:failHttp = $false
-    Exercise Deploy '^exec ' $false $false
+    Exercise Deploy '^exec .*smoke.sh' $false $false
     Assert-True ($calls -contains 'start old') 'deploy smoke rollback'
     Assert-True ($calls -match 'COOKIE_OWNER_ID= new sh /app/smoke.sh') 'anonymous public smoke'
     Add-Content .env 'DEPLOY_SMOKE=0' -Encoding ASCII
     Exercise Deploy never $false $false
-    Assert-True (!($calls -match '^exec ')) 'optional smoke disabled'
-    Exercise Update '^exec ' $false $false
+    Assert-True (!($calls -match '^exec .*smoke.sh')) 'optional smoke disabled'
+    Exercise Update '^exec .*smoke.sh' $false $false
     Assert-True ($calls -contains 'start old') 'smoke rollback'
     Assert-True (!(Test-Path extractor.approved.lock)) 'premature promotion'
     Exercise Update never $false $false
     Assert-True ($calls -match 'cookies.txt:/cookies') 'production cookie'
     Assert-True (Test-Path extractor.approved.lock) 'missing promotion'
     $promoted = Get-Content extractor.approved.lock -Raw
-    Exercise Update '^exec ' $false $false
+    Exercise Update '^exec .*smoke.sh' $false $false
     Assert-True ((Get-Content extractor.approved.lock -Raw) -eq $promoted) 'failed update replaced previous pins'
     Exercise Update never $false $false
     Assert-True ((Get-Content extractor.approved.lock.previous -Raw) -eq $promoted) 'pin backup'
@@ -157,7 +183,7 @@ try {
     }
     Assert-True (!$messages.Contains('SECRET_MARKER')) 'settings redaction'
     Assert-True ($calls -match 'DEPLOYMENT_ENV=staging') 'environment forwarded'
-    Assert-True (!($calls -match '^exec ')) 'configuration only'
+    Assert-True (!($calls -match '^exec .*smoke.sh')) 'configuration only'
     Assert-True (!($calls -match 'cookies.txt:/cookies')) 'production cookie leaked'
     Assert-True ($calls -match 'COOKIES_FILE= ') 'anonymous staging'
     $null = New-Item -ItemType Directory .git

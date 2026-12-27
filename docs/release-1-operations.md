@@ -5,7 +5,7 @@
 Before wider access, exercise an isolated deployment with synthetic content and no real credentials. Inventory yt-dlp and Deno extractor traffic, ffmpeg remote streams, ffprobe and local clip processing, TikTok pages, slides and profile images, card proxy fetches, and separate client-side card image loads. The same server also needs configured OAuth discovery and token endpoints, Deepgram, and enabled AudD, Voyage, Spotify and Apple endpoints. Cloudflared is a separate container.
 
 1. On Linux, isolate the media workload on a dedicated bridge. Apply default-deny outbound rules before starting it. Cover forwarded traffic (DOCKER-USER for Docker's iptables backend or an equivalent forward hook for nftables), host INPUT and the workload namespace OUTPUT for loopback. Preserve established replies, local health checks and DNS only to the designated resolver. Restrict new connections to required public web destinations. Deny both address families for host addresses including public aliases, bridge peers, LAN, VPN, metadata, link-local, reserved and other non-public ranges. Cover translated addresses and proxy routes. Keep private identity services separate from downloader access.
-2. On Docker Desktop the Linux network runs inside a VM. Do not assume Windows host port binding or Linux host firewall instructions cover it. Use an isolated Linux worker VM with equivalent rules or an internal-only worker network with a mandatory filtering gateway. Deny direct routes, including host.docker.internal, and enforce destination checks at connection time. Ensure DNS and health checks still work. The repository does not provision this boundary.
+2. Windows and Compose candidates now enforce policy in the container network namespace. Review [SEC-01 deployment gates](release-1-egress-staging.md) before any replacement. Check additional local routes and public aliases. Use a separate boundary if these risks cannot be controlled with destination filtering.
 3. After recreation test a controlled public download and HTTPS redirect, extractor-selected stream, manifest segment, thumbnail and subprocess fetch against synthetic IPv4 and IPv6 sinks. Include changed DNS answers and host aliases. Require zero internal sink connections, public success, unchanged sign-in and healthy service. Record firewall counters, effective routes and image IDs. Repeat after restart. Mocks cannot certify this.
 
 ## Configuration and migration
@@ -70,6 +70,8 @@ For interrupted recovery inspect container names, IDs, mounts and the saved reco
 
 ## Final staging retest
 
+**For the first guarded deployment follow the [SEC-01 procedure](release-1-egress-staging.md) instead of the generic cutover below.**
+
 Only the operator runs these commands on AI-Agent. From the actual staging checkout verify the expected revision and absolute file location. Do not print the environment file or unfiltered Docker inspection output.
 
 ```powershell
@@ -99,7 +101,7 @@ curl.exe -fsS http://127.0.0.1:8011/healthz
 docker inspect --format '{{.Image}} {{.State.OOMKilled}} {{range .Mounts}}{{.Name}} {{.Destination}} {{end}}' reelsense-server-auth
 docker image inspect --format '{{.Id}}' reelsense-server:auth
 docker stats --no-stream reelsense-server-auth
-docker exec reelsense-server-auth df -h /scratch
+docker exec -u app reelsense-server-auth df -h /scratch
 ```
 
 - Verify the printed path, staging target, port 8011, checkout and image SHA, Docker limits, concurrency, global and effective frame limits. Compare image IDs and confirm transcribe-mcp-auth-data at /data. Verify public health returns only ok through the tunnel.

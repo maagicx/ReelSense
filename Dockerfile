@@ -2,7 +2,7 @@ FROM python:3.12-slim
 
 # ffmpeg for the audio transcode; Deno because yt-dlp's YouTube extractor needs a
 # JavaScript runtime to solve player challenges. Deno is pinned: bump the tag to update.
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg nftables tini \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=denoland/deno:bin-2.9.8 /deno /usr/local/bin/deno
 
@@ -30,6 +30,8 @@ COPY build_info.py telemetry.py preflight.py server.py access.py admission.py ca
 COPY music_id/ ./music_id/
 COPY static/ ./static/
 COPY entrypoint.sh /entrypoint.sh
+COPY storage-init.sh egress_guard.py ./
+LABEL reelsense.egress="v1"
 COPY smoke.sh ./
 RUN --network=none --mount=type=bind,source=.,target=/check \
     cd /check && python -m unittest discover tests

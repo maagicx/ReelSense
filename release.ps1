@@ -1,6 +1,6 @@
 # Shared Windows Docker Desktop cutover. Never interpolate .env lines into cmd.exe.
 param([ValidateSet('Run','Update','Deploy','Migrate','RestoreShared','Tunnel')][string]$Mode = 'Run', [switch]$Auth,
-      [switch]$Production, [switch]$AllowExtractorDowngrade)
+      [switch]$Production, [switch]$AllowExtractorDowngrade, [switch]$AllowLegacyRollback)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 
@@ -43,7 +43,7 @@ function Get-Limits($file) {
         throw 'RS_MEMORY must be at least 6m and exceed RS_SCRATCH.'
     }
     @('--log-driver','json-file','--log-opt',"max-size=$($values.RS_LOG_SIZE)",
-      '--log-opt',"max-file=$($values.RS_LOG_FILES)",'--init','--cpus',$values.RS_CPUS,
+      '--log-opt',"max-file=$($values.RS_LOG_FILES)",'--cpus',$values.RS_CPUS,
       '--memory',$values.RS_MEMORY,'--pids-limit',$values.RS_PIDS,
       '--tmpfs',"/scratch:rw,nosuid,nodev,noexec,size=$($values.RS_SCRATCH),uid=10001,gid=10001,mode=0700")
 }
@@ -87,12 +87,20 @@ function Get-ImageId($ref) {
     return $id
 }
 
-function Wait-Healthy($container, $expected, $port) {
+function Wait-Healthy($container, $expected, $port, $guarded = $true) {
     for ($i = 0; $i -lt 12; $i++) {
         $state = Invoke-Engine container inspect --format '{{.Image}}:{{.State.Running}}' $container
         if ($state -eq "${expected}:true") {
             $body = & curl.exe --noproxy '*' -sf -m 5 "http://127.0.0.1:$port/healthz"
-            if ($LASTEXITCODE -eq 0 -and $body -eq 'ok') { return }
+            if ($LASTEXITCODE -eq 0 -and $body -eq 'ok') {
+                if ($guarded) {
+                    $proof = Invoke-Engine exec -u app $container python -I -S /app/egress_guard.py check
+                    if ($proof -isnot [string] -or $proof -cne 'reelsense-egress-v1') { throw 'Runtime egress verification failed.' }
+                } else {
+                    Write-Warning 'Legacy image running without verified SEC-01 enforcement.'
+                }
+                return
+            }
         }
         Start-Sleep -Seconds 5
     }
@@ -182,6 +190,13 @@ function Test-OriginRoute($app, $imageId) {
     $null = Invoke-Engine run --rm --network container:reelsense-tunnel --user 10001 --read-only --cap-drop ALL --entrypoint python $imageId -B -c $check
 }
 
+function Test-GuardImage($id) {
+    $labels = Invoke-Engine image inspect --format '{{json .Config.Labels}}' $id | ConvertFrom-Json
+    $version = $labels.'reelsense.egress'
+    if ($null -ne $version -and $version -cne 'v1') { throw 'Unknown egress policy version.' }
+    return ($version -ceq 'v1')
+}
+
 function Start-Release {
     $moving = $Mode -in @('Migrate','RestoreShared')
     if ($moving -and ([bool]$Production -eq [bool]$Auth)) {
@@ -228,6 +243,7 @@ function Start-Release {
         $old = Invoke-Engine container inspect --format '{{.Id}}' $oldName
         $previous = Invoke-Engine container inspect --format '{{.Image}}' $old
         if ((Get-ImageId $previous) -ne $previous) { throw 'Recovery image unavailable.' }
+        $previousGuarded = Test-GuardImage $previous
         $wasRunning = (Invoke-Engine container inspect --format '{{.State.Running}}' $old) -eq 'true'
         $mounts = Invoke-Engine container inspect --format '{{json .Mounts}}' $old | ConvertFrom-Json
         if (!($mounts | Where-Object { $_.Destination -eq '/data' -and $_.Name -eq $volume })) {
@@ -253,12 +269,23 @@ function Start-Release {
     if ($moving -and $original[0] -ceq $bridge) {
         Confirm-Bridge $bridge $name
         Connect-Origin $bridge $true
-        Wait-Healthy $old $previous $port
+        Wait-Healthy $old $previous $port $previousGuarded
         Test-OriginRoute $name $previous
         Write-Host 'Already on requested network.'
         return
     }
 
+    if ($old -and $wasRunning -and $previousGuarded) {
+        # Do not remove a working service without a verified recovery target.
+        $proof = Invoke-Engine exec -u app $old python -I -S /app/egress_guard.py check
+        if ($proof -isnot [string] -or $proof -cne 'reelsense-egress-v1') { throw 'Recovery policy verification failed.' }
+    }
+    if ($old -and $wasRunning -and !$previousGuarded) {
+        if (!$AllowLegacyRollback) {
+            throw 'First guarded cutover requires explicit -AllowLegacyRollback to restore the current unfiltered service on failure.'
+        }
+        Write-Warning 'First cutover only: automatic rollback would restore the previous unfiltered service.'
+    }
     if ($old) {
         $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
         $recovery = "${name}:recovery-$stamp-$nonce"
@@ -278,6 +305,18 @@ function Start-Release {
     }
     $candidate = Get-ImageId $source
     Write-Host "Candidate $candidate"
+    if (!(Test-GuardImage $candidate)) { throw 'Candidate lacks SEC-01 support. Rebuild before replacement.' }
+    $guard = @('--cap-drop','ALL','--security-opt','no-new-privileges')
+    foreach ($cap in 'NET_ADMIN','SETPCAP','SETUID','SETGID','CHOWN','DAC_OVERRIDE','FOWNER') {
+        $guard += @('--cap-add',$cap)
+    }
+    # Exercise the real entrypoint without any host mounts, shared data, network or ports.
+    $guardProbe = @('run','--rm','--network','none') + $limits + $guard +
+        @('--env-file',$envFile,'-e','COOKIES_FILE=',$candidate,'python','-I','-S','/app/egress_guard.py','check')
+    try { $proof = Invoke-Engine @guardProbe }
+    catch { throw 'SEC-01 preflight failed. Check nftables support, privilege drop and REELSENSE_DENY_CIDRS.' }
+    if ($proof -isnot [string] -or $proof -cne 'reelsense-egress-v1') { throw 'SEC-01 preflight proof missing.' }
+    Write-Host 'SEC-01 preflight passed.'
     $settings = @('--env-file',$envFile,'-e','COOKIES_FILE=')
     if (Test-Path -LiteralPath $cookie -PathType Leaf) {
         $settings = @('--env-file',$envFile,'-v',"${PSScriptRoot}\${cookie}:/cookies/cookies.txt:ro",
@@ -314,7 +353,7 @@ function Start-Release {
     Confirm-Bridge $bridge $name
     if ($names -ccontains 'reelsense-tunnel') { Connect-Origin $bridge $moving }
     if ($old) { Invoke-Engine tag $previous "${name}:prev" }
-    $create = @('create','--name',"$name-new-$nonce",'--network',$bridge) + $limits + $settings +
+    $create = @('create','--name',"$name-new-$nonce",'--network',$bridge) + $limits + $guard + $settings +
               @('-v',"${volume}:/data",'-p',"127.0.0.1:${port}:8010",'--restart','unless-stopped',$candidate)
     $new = Invoke-Engine @create
     try {
@@ -345,7 +384,7 @@ function Start-Release {
             }
             if ($wasRunning) {
                 $null = Invoke-Engine start $old
-                Wait-Healthy $old $previous $port
+                Wait-Healthy $old $previous $port $previousGuarded
             }
             Assert-Memberships $old $original
             Invoke-Engine tag $previous $image

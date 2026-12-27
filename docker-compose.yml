@@ -17,7 +17,10 @@ services:
       context: .
       args:
         GIT_SHA: "${GIT_SHA:-}"
-    init: true
+    # PID 1 is the image's unprivileged tini. Do not add Docker init.
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETPCAP, SETUID, SETGID, CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
     logging:
       driver: json-file
       options:
@@ -45,7 +48,7 @@ services:
       - "${HOST_BIND:-127.0.0.1}:${HOST_PORT:-8010}:8010"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8010/healthz', timeout=5)"]
+      test: ["CMD", "setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--bounding-set=-all", "--no-new-privs", "python", "-I", "-S", "-c", "import http.client; c=http.client.HTTPConnection('127.0.0.1',8010,timeout=5); c.request('GET','/healthz'); exitcode=0 if c.getresponse().status==200 else 1; raise SystemExit(exitcode)"]
       interval: 60s
       timeout: 10s
       retries: 3
