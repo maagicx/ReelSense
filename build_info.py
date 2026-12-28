@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.0.0-rc.1"
+VERSION = "1.6.0"
 FILE = Path(__file__).with_name("build-info.json")
 
 

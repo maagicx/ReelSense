@@ -57,7 +57,7 @@
   },
   "health": {
     "active_jobs": 0,
-    "application_version": "1.0.0-rc.1",
+    "application_version": "1.6.0",
     "build_date_utc": "2026-01-01T00:00:00Z",
     "cache_policy": "private",
     "concurrency": 2,

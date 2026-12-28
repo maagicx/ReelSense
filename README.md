@@ -1,5 +1,7 @@
 # ReelSense
 
+**1.6.0 compatibility note.** Authenticated `health` reports the application version and build identity. Check the commit as well as the version when qualifying a build. All 14 tool names and inputs match v1.5.2. Clients upgrading from that tag should parse the JSON text returned by `list_videos` and `search_videos` even when `structuredContent` is absent. Card metadata is optional. This listing change was already on main before Release 1 hardening.
+
 ReelSense is a self-hosted MCP server that lets Claude (or ChatGPT) read, watch and listen to online videos. Paste a link from YouTube, TikTok, Instagram, Facebook, X, Vimeo, a news site or anything else [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports, and you get back a timestamped transcript with speaker labels.
 
 **It makes its own transcripts.** Some video tools rely on the platform's captions, such as YouTube's automatic ones. Those often get names and technical terms wrong, don't say who is speaking, and are missing on most other sites. ReelSense ignores them: it downloads the audio and transcribes it with [Deepgram](https://deepgram.com), so you get:
