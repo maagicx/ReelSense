@@ -45,4 +45,10 @@ if __name__ == "__main__":
     with contextlib.redirect_stdout(io.StringIO()):
         validate()
     print(display_settings())
+    import access
+    if access.OWNER or access.SHARED:
+        if os.getenv("COOKIES_FILE"):
+            import cookie_store
+            cookie_store.check_scratch()
+        print("Cookie policy verified SEC-02A")
     print(*extractor_versions(), sep="\n")

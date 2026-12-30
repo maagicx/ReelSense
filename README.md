@@ -207,9 +207,19 @@ Set the rest of the required values:
 
 If a required value is missing, the server refuses to start and its log names the value.
 
-Optional bot checks for public videos require both a Netscape-format cookie file and an exact `COOKIE_OWNER_ID`. Use a dedicated account. Compose reads `cookies/cookies.txt`. Windows production reads `cookies.txt` beside run.bat. Staging reads only `cookies.auth.txt` and operates anonymously if absent. Set the ID from a trusted provider record using the provider name, a colon and the upstream subject (`oid` when present, otherwise `sub`). For example, `google:123456789`. Emails, wildcard rules and domains do not grant cookie access. Restart after replacing the file. Only that user can trigger authenticated extraction through MCP. YouTube tries anonymous first. Other sites can use the assigned jar immediately. The Update smoke check can also retry with this jar. Deploy smoke runs anonymously.
+Optional platform sessions use one Netscape export for YouTube, Instagram, BBC, ITV and TikTok. Use dedicated non-personal accounts. Production reads `cookies.txt` beside run.bat. Staging reads only `cookies.auth.txt`. Compose reads `cookies/cookies.txt`. A missing file leaves extraction anonymous. Recreate the container after a policy change or rotation.
 
-**Upgrade notice.** Existing mounts default to anonymous until you set the owner. Existing cache records remain on disk but use older keys. Expect cold misses and possible new provider charges. Review [Release 1 operations](docs/release-1-operations.md) before updating a running installation.
+| Mode | COOKIE_SHARED | COOKIE_OWNER_ID |
+|---|---|---|
+| Anonymous (default) | 0 | empty |
+| Single owner | 0 | exact provider and subject, e.g. `google:123456789` |
+| All authorised Entra users | 1 | empty |
+
+Shared mode requires a tenant GUID and `CACHE_POLICY=private`. Confirm mandatory enterprise application assignments first. Every authorised user including assigned guests can exercise the dedicated sessions. Entra controls membership. No second user list is required. Transcript caches and job results stay private to each caller.
+
+Only the matching platform's cookies enter each extractor. YouTube starts anonymously and shared video fallback requires public evidence. Shared Instagram, BBC and ITV requests try anonymously first. TikTok retains session-first extraction when available. Scheduled and deployment smoke checks stay anonymous. See [B5 safeguards and staging procedure](docs/release-1-b5.md) for domain boundaries, custom Docker requirements and limitations.
+
+**Upgrade notice.** Existing mounts default to anonymous until you select a policy. Enabling sharing changes authenticated cache keys. Existing records remain on disk until expiry. Expect cold misses and possible new provider charges. Review [Release 1 operations](docs/release-1-operations.md) before updating a running installation.
 
 ### 5. Start
 

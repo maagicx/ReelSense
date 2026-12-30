@@ -78,12 +78,12 @@ class Credentials(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(access, "OWNER", "google:1"), \
                 ThreadPoolExecutor(1) as pool, patch.object(media, "TMP", tmp):
             jar = Path(tmp, "fixture")
-            jar.write_text("marker")
+            jar.write_text(".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tfixture\n")
             keys = []
             with patch.object(media, "COOKIES_FILE", str(jar)):
                 for user in ("google:1", "google:2", "google:1"):
                     with access.caller(user, jar):
-                        result = access.submit(pool, media._cookie_copy, "job").result()
+                        _, result = access.submit(pool, media._session_for, "https://youtu.be/abcdefghijk").result()
                         self.assertEqual(bool(result), user == "google:1")
                         keys.append(access.scoped("video"))
                         media.cleanup("job")
@@ -269,12 +269,12 @@ class FrameIsolation(unittest.TestCase):
                 patch.object(media, "_grab", return_value=b"fixture") as grab, \
                 patch.object(media, "_summary", return_value={}):
             jar = Path(tmp, "fixture")
-            jar.write_text("marker")
+            jar.write_text(".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tfixture\n")
             with patch.object(media, "COOKIES_FILE", str(jar)):
                 with access.caller("google:1", jar):
-                    self.assertEqual(media.frames("https://example.org/", [1], "job")[1], [(1, b"fixture")])
+                    self.assertEqual(media.frames("https://youtu.be/abcdefghijk", [1], "job")[1], [(1, b"fixture")])
                 with access.caller("google:2", jar), self.assertRaises(media.UserError):
-                    media.frames("https://example.org/", [1], "other")
+                    media.frames("https://youtu.be/abcdefghijk", [1], "other")
             grab.assert_called_once()
             self.assertEqual(list(Path(tmp).iterdir()), [jar])
 
@@ -289,13 +289,13 @@ class CookieStorage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(access, "OWNER", "google:1"), \
                 patch.object(media, "TMP", tmp):
             path = Path(tmp, "fixture")
-            path.write_bytes(b"original")
+            path.write_bytes(b"# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tfixture\n")
             with access.caller("google:1", path), patch.object(media, "COOKIES_FILE", str(path)):
                 path.write_bytes(b"rotated")
-                copy = Path(media._cookie_copy("job"))
-                self.assertEqual(copy.read_bytes(), b"original")
+                _, copy = media._session_for("https://youtu.be/abcdefghijk")
+                self.assertEqual(copy.encode(), b"# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tfixture\n")
                 media.cleanup("job")
                 with patch.object(access, "cookie_bytes", side_effect=OSError("full")):
                     with self.assertRaises(OSError):
-                        media._cookie_copy("job")
+                        media._session_for("https://youtu.be/abcdefghijk")
                 self.assertEqual(list(Path(tmp).iterdir()), [path])

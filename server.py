@@ -302,13 +302,12 @@ mcp = FastMCP(
 def _claims() -> dict:
     """Claims of the signed-in caller (sub, email, name; login on GitHub; oid, groups on Entra)."""
     token = get_access_token()
-    claims = (token.claims or {}) if token else {}
-    return {**claims, **(claims.get("upstream_claims") or {})}
+    return (token.claims or {}) if token else {}
 
 
 def _caller() -> tuple[str, str]:
     """(stable id for caps and job ownership, display name for logs and health)."""
-    return signin.identity(_claims())
+    return access.principal(_claims())
 
 
 NOT_ALLOWED = "Not authorised: your account isn't on this server's list of users. Ask the server's admin."
@@ -324,16 +323,17 @@ class AllowlistGate(Middleware):
 
     def _check(self):
         claims = _claims()
-        if not signin.is_allowed(claims):
+        if not signin.is_allowed(access.merged_claims(claims)):
             log.info("access denied")
             raise ToolError(NOT_ALLOWED)
+        return claims
 
     async def on_call_tool(self, context, call_next):
-        self._check()
-        uid = _caller()[0]
+        claims = self._check()
+        uid = access.principal(claims)[0]
         if uid.endswith(":?"):
             raise ToolError(NOT_ALLOWED)
-        with access.caller(uid, media.COOKIES_FILE):
+        with access.caller(uid, media.COOKIES_FILE, claims=claims):
             return await self._admit(context, call_next, uid)
 
     async def _admit(self, context, call_next, uid):

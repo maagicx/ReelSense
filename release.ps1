@@ -51,22 +51,31 @@ function Get-Limits($file) {
 function Get-LaunchOptions($path, $stage) {
     $environment = if ($stage) { 'staging' } else { 'production' }
     $smoke = '1'
+    $cookiePolicy = $false
     $seen = @{}
     foreach ($line in [IO.File]::ReadAllLines($path)) {
-        if ($line -notmatch '^\s*(DEPLOYMENT_ENV|DEPLOY_SMOKE)\b') { continue }
-        if ($line -cnotmatch '^(DEPLOYMENT_ENV|DEPLOY_SMOKE)=(.*)$') { throw 'Malformed deployment option.' }
+        if ($line -notmatch '^\s*(DEPLOYMENT_ENV|DEPLOY_SMOKE|COOKIE_OWNER_ID|COOKIE_SHARED)\b') { continue }
+        if ($line -cnotmatch '^(DEPLOYMENT_ENV|DEPLOY_SMOKE|COOKIE_OWNER_ID|COOKIE_SHARED)=(.*)$') { throw 'Malformed deployment option.' }
         $key = $Matches[1]
         $value = $Matches[2]
         if ($seen[$key]) { throw "Duplicate $key." }
         $seen[$key] = $true
-        if ($key -eq 'DEPLOYMENT_ENV') {
+        if ($key -like 'COOKIE_*') {
+            if ($key -eq 'COOKIE_SHARED' -and $value -cnotmatch '^[01]$') {
+                throw 'COOKIE_SHARED must be 0 or 1.'
+            }
+            if (($key -eq 'COOKIE_SHARED' -and $value -eq '1') -or ($key -eq 'COOKIE_OWNER_ID' -and $value.Trim())) {
+                if ($cookiePolicy) { throw 'Choose a single cookie policy.' }
+                $cookiePolicy = $true
+            }
+        } elseif ($key -eq 'DEPLOYMENT_ENV') {
             if ($value -cne $environment) { throw "Expected DEPLOYMENT_ENV=$environment for this target." }
         } else {
             if ($value -cnotmatch '^[01]$') { throw 'DEPLOY_SMOKE must be 0 or 1.' }
             $smoke = $value
         }
     }
-    return @{Environment=$environment; Smoke=($smoke -eq '1')}
+    return @{Environment=$environment; Smoke=($smoke -eq '1'); CookiePolicy=$cookiePolicy}
 }
 
 function Get-Checkout {
@@ -335,6 +344,11 @@ function Start-Release {
     } else {
         Write-Host 'Older image: build metadata and effective frame limit unavailable. Rebuild to enable.'
     }
+    if ($manifest.Count -and $manifest[0] -ceq 'Cookie policy verified SEC-02A') {
+        $manifest = @($manifest | Select-Object -Skip 1)
+    } elseif ($options.CookiePolicy) {
+        throw 'Image lacks validated cookie policy. Rebuild before replacement.'
+    }
     if ($manifest.Count -lt 1 -or $manifest[0] -notlike 'yt-dlp*==*') { throw 'Invalid extractor manifest.' }
     foreach ($line in $manifest) {
         if ($line -cnotmatch '^[a-z0-9-]+(\[default,curl-cffi\])?==[0-9][a-zA-Z0-9.]+$') {
@@ -367,11 +381,9 @@ function Start-Release {
         Assert-Memberships $new @($bridge)
         if ($names -ccontains 'reelsense-tunnel') { Connect-Origin $bridge $false }
         if ($moving) { Test-OriginRoute $name $candidate }
-        if ($Mode -eq 'Deploy' -and $options.Smoke) {
+        if ($Mode -eq 'Update' -or ($Mode -eq 'Deploy' -and $options.Smoke)) {
             Write-Host 'Checking public extractor fixture without account cookies.'
-            Invoke-Engine exec -u app -e HOME=/home/app -e COOKIE_OWNER_ID= $new sh /app/smoke.sh
-        } elseif ($Mode -eq 'Update') {
-            Invoke-Engine exec -u app -e HOME=/home/app $new sh /app/smoke.sh
+            Invoke-Engine exec -u app -e HOME=/home/app -e COOKIES_FILE= -e COOKIE_SHARED=0 -e COOKIE_OWNER_ID= $new sh /app/smoke.sh
         }
         Invoke-Engine tag $candidate $image
         if ($Mode -eq 'Update') { Publish-Extractor $manifest }

@@ -30,7 +30,7 @@ COPY build_info.py telemetry.py preflight.py server.py access.py admission.py ca
 COPY music_id/ ./music_id/
 COPY static/ ./static/
 COPY entrypoint.sh /entrypoint.sh
-COPY storage-init.sh egress_guard.py ./
+COPY storage-init.sh cookie_store.py egress_guard.py ./
 LABEL reelsense.egress="v1"
 COPY smoke.sh ./
 RUN --network=none --mount=type=bind,source=.,target=/check \

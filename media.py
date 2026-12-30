@@ -5,18 +5,18 @@ Failures surface as UserError with a short message fit for a tool result.
 """
 import base64
 import contextvars
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import errno
 import functools
 import glob
 import html
+import io
 import ipaddress
 import json
 import logging
 import math
 import os
 import re
-import tempfile
 import socket
 import subprocess
 import time
@@ -26,8 +26,10 @@ from typing import Callable, Optional
 from urllib.parse import parse_qs, quote_plus, urlencode, urljoin, urlparse
 
 import access
+import cookie_store
 import requests
 import yt_dlp
+from yt_dlp.networking import Request as MediaRequest
 
 log = logging.getLogger("transcribe-mcp")
 
@@ -382,20 +384,18 @@ def _base_opts(url: str) -> dict:
     return opts
 
 
-def _cookie_copy(tag: str) -> Optional[str]:
-    """yt-dlp rewrites the jar, and the mounted one is read-only and shared,
-    so each run gets its own writable copy. Returns the copy's path."""
-    if not (access.authenticated() and COOKIES_FILE and os.path.exists(COOKIES_FILE)):
-        return None
-    # The exact snapshot that scopes the cache. A rotation cannot change it mid-job.
-    jar = tempfile.NamedTemporaryFile(dir=TMP, prefix=tag + ".", suffix=".cookies.txt", delete=False)
+def _session_for(target):
+    """A platform-scoped view of the caller's snapshot, never the full export."""
+    if not (access.authenticated() and COOKIES_FILE and os.path.isfile(COOKIES_FILE)):
+        return None, None
+    site = "youtube" if target.startswith("ytsearch") and not access.SHARED else cookie_store.target_site(target)
+    if not site:
+        return None, None
     try:
-        with jar:
-            jar.write(access.cookie_bytes())
-    except BaseException:
-        _rm(jar.name)
-        raise
-    return jar.name
+        data = cookie_store.filtered_jar(access.cookie_bytes().splitlines(), site)
+    except ValueError:
+        raise UserError("Invalid platform session file.") from None
+    return site, data.decode("ascii") if data else None
 
 
 def _is_youtube_target(target: str) -> bool:
@@ -404,15 +404,105 @@ def _is_youtube_target(target: str) -> bool:
 
 def _site(target: str) -> str:
     """The platform's display name, for log lines and messages."""
-    return "YouTube" if _is_youtube_target(target) else _SITE_NAMES.get(platform_of(target), "The platform")
+    if _is_youtube_target(target):
+        return "YouTube"
+    return _SITE_NAMES.get(cookie_store.target_site(target) or platform_of(target), "The platform")
 
 
-def _cookies_last(target: str) -> bool:
-    """Sites tried without cookies first: public videos there need none, and a stale
-    export makes them refuse even those. Only YouTube: TikTok's video servers refuse
-    downloads from the server without cookies (HTTP 403), so a first try without them
-    would only add a failed request."""
-    return _is_youtube_target(target)
+def _youtube_video_id(target):
+    # Reconstruct a canonical watch URL. Never hand cookies to a caller-supplied
+    # redirect, playlist, search, channel, arbitrary subdomain or generic extractor.
+    parts = urlparse(target)
+    if parts.scheme not in ("http", "https"):
+        return None
+    host = parts.netloc.lower()
+    if host == "youtu.be":
+        candidate = parts.path[1:]
+    elif host in ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"):
+        if parts.path == "/watch":
+            ids = parse_qs(parts.query, keep_blank_values=True).get("v", [])
+            candidate = ids[0] if len(ids) == 1 else ""
+        elif parts.path.startswith(("/shorts/", "/embed/", "/live/")):
+            candidate = parts.path.split("/", 2)[2]
+        else:
+            return None
+    else:
+        return None
+    return candidate if re.fullmatch(r"[a-zA-Z0-9_-]{11}", candidate) else None
+
+
+_INELIGIBLE = "Cannot verify unrestricted public YouTube playback. Shared credentials withheld or retry refused."
+
+
+def _public_formats(info, video_id):
+    # yt-dlp may defer playlist expansion, comments and downloading until
+    # process_ie_result. Check the unprocessed response before any of those.
+    if (not isinstance(info, dict) or info.get("_type", "video") != "video"
+            or info.get("extractor_key") != "Youtube" or info.get("id") != video_id
+            or info.get("availability") != "public" or info.get("live_status") != "not_live"
+            or type(info.get("age_limit")) is not int or info["age_limit"] != 0
+            or info.get("is_live") or info.get("is_private") or info.get("is_unlisted")
+            or info.get("has_drm") or info.get("entries") is not None
+            or any(info.get(flag) for flag in ("needs_premium", "needs_subscription", "needs_auth"))):
+        raise UserError(_INELIGIBLE)
+    formats = {}
+    for fmt in info.get("formats") or []:
+        url = urlparse(fmt.get("url") or "")
+        key = (fmt.get("format_id"), fmt.get("language"), fmt.get("vcodec"), fmt.get("acodec"))
+        if (key[0] and url.scheme == "https" and url.path == "/videoplayback"
+                and re.fullmatch(r"[a-z0-9.-]+\.googlevideo\.com", url.netloc, re.ASCII | re.I)
+                and fmt.get("protocol", "https") == "https" and not fmt.get("has_drm")
+                and not fmt.get("fragments") and not fmt.get("manifest_url")):
+            formats[key] = fmt
+    if not formats:
+        raise UserError(_INELIGIBLE)
+    return formats
+
+
+def _public_probe(url, video_id):
+    opts = dict(_base_opts(url), geo_bypass=False, cachedir=False, socket_timeout=remaining(min(30, DOWNLOAD_TIMEOUT_S)))
+    try:
+        with yt_dlp.YoutubeDL(opts) as probe:
+            info = probe.extract_info(url, ie_key="Youtube", process=False, download=False)
+            return info, _public_formats(info, video_id)
+    except Exception:
+        raise UserError(_INELIGIBLE) from None
+
+
+def _shared_result(ydl, url, video_id, proof):
+    public, formats = proof
+    signed = ydl.extract_info(url, ie_key="Youtube", process=False, download=False)
+    available = _public_formats(signed, video_id)
+    # Never put account URLs into an info dict. yt-dlp passes that dict to
+    # progress hooks, postprocessors and (for ranges) external downloaders.
+    common = [fmt for key, fmt in formats.items() if key in available]
+    renewed = {MediaRequest(fmt["url"]).url: available[key]["url"]
+               for key, fmt in formats.items() if key in available}
+    if not common or len(common) != len(renewed):
+        raise UserError(_INELIGIBLE)
+    return dict(public, formats=common), renewed
+
+
+def _process_public(clean, info, renewed, download):
+    # Per-instance only. Renew a matching native HTTP GET at the last boundary.
+    # FFmpeg, frame probes and metadata-only operations retain anonymous URLs.
+    if not download:
+        renewed.clear()
+        return clean.process_ie_result(info, download=False)
+    original = clean.urlopen
+
+    def fetch(request):
+        if isinstance(request, MediaRequest) and request.method == "GET" and request.url in renewed:
+            request = request.copy()
+            request.url = renewed[request.url]
+        return original(request)
+
+    clean.urlopen = fetch
+    try:
+        return clean.process_ie_result(info, download=True)
+    finally:
+        clean.urlopen = original
+        renewed.clear()
 
 
 def _refused_link(exc: Exception, target: str) -> bool:
@@ -423,11 +513,9 @@ def _ytdl(target: str, opts: dict, tag: str, download: bool = False,
           setup: Optional[Callable[[yt_dlp.YoutubeDL], None]] = None, *, video=False) -> dict:
     """yt-dlp's extract_info with the cookie policy, failures as UserError.
 
-    Cookies go with every request except YouTube's first try. YouTube rotates the
-    cookies of an open browser session within minutes of an export, and stale ones
-    make it refuse downloads (HTTP 403) even of public videos, which need no cookies.
-    So YouTube goes without first and retries with cookies only if that fails
-    (age-restricted, members-only, private, a bot check).
+    YouTube and shared sessions start anonymously except on TikTok, where
+    a first request without the matching session often yields a refused link.
+    Preserve cookie-first behaviour for existing owners on other platforms.
 
     A TikTok link refused with a 403 is extracted again (a fresh signed link), up to
     TIKTOK_LINK_ATTEMPTS tries. setup(ydl) runs on each new YoutubeDL before it starts."""
@@ -435,43 +523,66 @@ def _ytdl(target: str, opts: dict, tag: str, download: bool = False,
     if download:
         limit = min(opts.get("max_filesize", float("inf")), DOWNLOAD_MAX_MB * 1024**2)
         opts.update(max_filesize=limit, progress_hooks=[_download_guard(limit)])
-    cookies = _cookie_copy(tag)
-    jars = [None, cookies] if cookies and _cookies_last(target) else [cookies]
-    try:
-        for i, jar in enumerate(jars):
-            for attempt in range(1, TIKTOK_LINK_ATTEMPTS + 1):
-                opts["socket_timeout"] = remaining(min(30, DOWNLOAD_TIMEOUT_S))
-                logger = _QuietLogger()
-                run = {**opts, "logger": logger, **({"cookiefile": jar, "cachedir": False} if jar else {})}
-                try:
+    site, session = _session_for(target)
+    video_id = None
+    if site == "youtube" and access.SHARED:
+        video_id = _youtube_video_id(target)
+        if not video_id or opts.get("getcomments") or opts.get("extract_flat"):
+            session = None
+    fallback = bool(session) and (site == "youtube" or (access.SHARED and site != "tiktok"))
+    for credentials in ([None, session] if fallback else [session]):
+        proof = None
+        if credentials and video_id:
+            target = f"https://www.youtube.com/watch?v={video_id}"
+            opts["geo_bypass"] = False
+            proof = _public_probe(target, video_id)
+        for attempt in range(1, TIKTOK_LINK_ATTEMPTS + 1):
+            opts["socket_timeout"] = remaining(min(30, DOWNLOAD_TIMEOUT_S))
+            logger = _QuietLogger()
+            run = dict(opts, logger=logger)
+            if proof:
+                run = dict(_base_opts(target), geo_bypass=False, logger=logger,
+                           socket_timeout=opts["socket_timeout"])
+            last = not fallback or bool(credentials)
+            try:
+                # yt-dlp accepts a writable text stream. Discard mutations on
+                # every attempt, including failed retries and cancellations.
+                with (io.StringIO(credentials) if credentials else nullcontext()) as jar:
+                    if jar:
+                        run.update(cookiefile=jar, cachedir=False)
                     with yt_dlp.YoutubeDL(run) as ydl:
-                        if setup:
+                        if jar:
+                            # Keep HTTP cookie handling, suppress yt-dlp's separate
+                            # export into result dictionaries and FFmpeg arguments.
+                            ydl.cookiejar.get_cookies_for_url = lambda url: []
+                        if setup and not proof:
                             setup(ydl)
-                        result = ydl.extract_info(target, download=download)
-                        remaining(JOB_TIMEOUT_S)
-                        if video and download and logger.oversize and logger.oversize > limit:
-                            raise _oversized(logger.oversize, limit)
-                        return result
-                except UserError:
-                    raise
-                except Exception as exc:
-                    if video and i == len(jars) - 1:
-                        failure = _frame_failure(exc)
-                        if failure:
-                            raise failure from None
-                    if attempt < TIKTOK_LINK_ATTEMPTS and _refused_link(exc, target):
-                        step(tag, "TikTok refused the download link, retrying with a fresh one",
-                             f" ({str(exc)[:200]})")
-                        retry_delay(TIKTOK_RETRY_PAUSE_S)
-                        continue
-                    if i == len(jars) - 1:
-                        raise _failure(exc, target, bool(jar), logger.stale_cookies) from exc
-                    step(tag, f"{_site(target)} without cookies failed, retrying with cookies",
-                         f" ({str(exc)[:200]})")
-                    break
-    finally:
-        if cookies:
-            _rm(cookies)
+                        if proof:
+                            info, renewed = _shared_result(ydl, target, video_id, proof)
+                        else:
+                            result = ydl.extract_info(target, download=download)
+                if proof:
+                    with yt_dlp.YoutubeDL(dict(opts, cachedir=False, logger=logger)) as clean:
+                        result = _process_public(clean, info, renewed, download)
+                remaining(JOB_TIMEOUT_S)
+                if video and download and logger.oversize and logger.oversize > limit:
+                    raise _oversized(logger.oversize, limit)
+                return result
+            except UserError:
+                raise
+            except Exception as exc:
+                if video and last:
+                    failure = _frame_failure(exc)
+                    if failure:
+                        raise failure from None
+                if attempt < TIKTOK_LINK_ATTEMPTS and _refused_link(exc, target):
+                    step(tag, "TikTok refused the download link, retrying with a fresh one")
+                    retry_delay(TIKTOK_RETRY_PAUSE_S)
+                    continue
+                if last:
+                    raise _failure(exc, target, bool(credentials), logger.stale_cookies) from None
+                step(tag, f"{_site(target)} without cookies failed, retrying with cookies")
+                break
 
 
 def _date(yyyymmdd: Optional[str]) -> Optional[str]:
@@ -1435,7 +1546,11 @@ def frames(url: str, times: list[float], tag: str) -> tuple[dict, list[tuple[flo
     if late:
         raise UserError(f"{_clock(late[0])} is past the end of the video ({_clock(duration)}).")
     headers = dict(fmt.get("http_headers") or {})
-    if fmt.get("cookies"):
+    if access.authenticated():
+        # Only ordinary media request headers may reach the FFmpeg command line.
+        safe = {"accept", "accept-language", "user-agent", "origin", "referer"}
+        headers = {k: v for k, v in headers.items() if k.lower() in safe}
+    elif fmt.get("cookies"):
         headers["Cookie"] = fmt["cookies"]
     http = str(fmt.get("protocol") or "https").startswith("http")
     header_arg = "".join(f"{k}: {v}\r\n" for k, v in headers.items()) if http else ""
@@ -1599,7 +1714,7 @@ _ERROR_RULES = [
 
 
 _SITE_NAMES = {"youtube": "YouTube", "tiktok": "TikTok", "instagram": "Instagram",
-               "facebook": "Facebook", "x": "X", "vimeo": "Vimeo"}
+               "facebook": "Facebook", "x": "X", "vimeo": "Vimeo", "bbc": "BBC", "itv": "ITV"}
 
 
 def _cookie_problem(site: str, why: str) -> UserError:

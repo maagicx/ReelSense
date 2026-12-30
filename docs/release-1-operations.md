@@ -27,14 +27,15 @@ Windows accepts positive decimal CPU counts from 0.01 with at most four integral
 | CONCURRENCY | 2 | Existing worker setting now also limits active media and lookup calls |
 | MAX_WAITING | 10 | Total waiting calls |
 | MAX_OUTSTANDING_PER_USER | 4 | Active plus waiting per user |
-| COOKIE_OWNER_ID | empty | Anonymous by default. Assign one exact provider ID only after confirming the subject |
+| COOKIE_OWNER_ID | empty | Legacy single owner. Exact provider and subject. Mutually exclusive with shared mode |
+| COOKIE_SHARED | 0 | Set 1 for all authorised Entra users. Requires private caching and dedicated accounts. See [B5](release-1-b5.md) |
 | CACHE_POLICY | private | Optional public or disabled mode, described in README |
 | RS_LOG_SIZE | 10m | Maximum Docker log file size |
 | RS_LOG_FILES | 3 | Maximum server log files |
 
 No schema change. Keep existing .env, .env.auth, cookies, provider registration, signing key, project directory and volume names. Add overrides individually. Windows staging uses .env.auth and only cookies.auth.txt. Windows production uses .env and cookies.txt. Both override COOKIES_FILE, including when the file is absent. Do not symlink one jar to the other. An older staging container with a production jar mount is refused as a rollback target. Retire that unsafe staging container separately after preserving its volume and confirming its identity. Container launchers select /scratch for temporary downloads. Do not put persistent paths there. Keep custom cache paths on persistent storage. Normal entrypoint maintenance deletes up to 500 expired rows per table immediately and hourly. Writes also prune. Manual ASGI launches bypass scheduled maintenance. Expiry does not erase backups or SQLite free pages.
 
-Cache keys change once on upgrade. Existing rows age out under existing TTLs and become readable again by older code on rollback. Restrict access throughout migration. Changing a cookie file requires recreation. Disable mounts before rolling back to a version without owner enforcement. New cache misses may consume paid minutes. Switching branches alone leaves the running image and named volumes unchanged.
+Shared authenticated calls have a separate per-user, tenant and cookie fingerprint scope. Switching from anonymous or single-owner mode can cause cold misses. Existing rows age out under existing TTLs and become readable again by older code on rollback. Restrict access throughout migration. Changing a cookie file requires recreation. Disable mounts before rolling back to a version without owner enforcement. New cache misses may consume paid minutes. Switching branches alone leaves the running image and named volumes unchanged.
 
 ## Memory budget and load test
 
@@ -92,7 +93,7 @@ FRAME_DOWNLOAD_MAX_MB=256
 DEPLOY_SMOKE=1
 ```
 
-For this revision use Deploy with **-Auth** to build and test the staging image. The plain deploy.bat targets production. Deploy resolves one public fixture without cookies or paid providers. Network or platform refusal can cause rollback. Setting DEPLOY_SMOKE=0 explicitly skips that check. The Run path skips both build and smoke. For subsequent configuration-only changes use `.\run.bat auth` after confirming the existing :auth tag is the intended image. This replaces the staging container and keeps its named volume. Production can later use DEPLOYMENT_ENV=production in .env under separate approval.
+For this revision use Deploy with **-Auth** to build and test the staging image. The plain deploy.bat targets production. Deploy and Update use an anonymous public fixture without paid providers. Never use a personal jar to make a failed smoke check pass. Network or platform refusal can cause rollback. Setting DEPLOY_SMOKE=0 explicitly skips that check. The Run path skips both build and smoke. For subsequent configuration-only changes use `.\run.bat auth` after confirming the existing :auth tag is the intended image. This replaces the staging container and keeps its named volume. Production can later use DEPLOYMENT_ENV=production in .env under separate approval.
 
 ```powershell
 powershell.exe -NoProfile -File .\release.ps1 -Mode Deploy -Auth

@@ -14,6 +14,88 @@ async def capture():
     tools = await s.mcp.list_tools()
     schemas = {t.name: {"input": t.parameters, "output": t.output_schema} for t in tools}
     s.JOBS = s.Jobs()
+    # Exercise the actual middleware, session claims and health response before
+    # substituting deterministic callers for the remaining contract fixtures.
+    oid = "11111111-1111-4111-8111-111111111111"
+    tenant = "22222222-2222-4222-8222-222222222222"
+    other = "33333333-3333-4333-8333-333333333333"
+    jar = os.path.join(os.environ["TMP_DIR"], "synthetic")
+    with open(jar, "w") as f:
+        f.write("fixture-secret-marker")
+    request = SimpleNamespace(message=SimpleNamespace(name="health"))
+
+    async def check_health(_):
+        return s.health()
+
+    with (patch.multiple(s.signin, PROVIDER="entra", ENTRA_TENANT_ID=tenant, ALLOWED_USERS=[]),
+          patch.object(s.access, "SHARED", True),
+          patch.object(s.media, "COOKIES_FILE", jar), patch.object(s, "_music_status", return_value={})):
+        member = dict(tid=tenant, oid=oid, sub="one")
+        guest = dict(tid=tenant, oid=other, sub="two", acct=1)
+        for claims, expected in [
+            (member, "entra:" + oid),
+            (dict(member, upstream_claims=member), "entra:" + oid),
+            (dict(upstream_claims=guest), "entra:" + other),
+            (dict(guest, upstream_claims=guest), "entra:" + other),
+            (dict(oid=oid), None), (dict(sub=oid, tid=tenant), None),
+            (dict(oid=oid, tid=other), None),
+            (dict(tid=tenant, upstream_claims=dict(oid=oid)), None),
+            (dict(oid=oid, upstream_claims=dict(tid=tenant, sub=oid)), None),
+            (dict(member, upstream_claims=dict(sub="one")), None),
+            (dict(member, upstream_claims=guest), None),
+            (dict(member, upstream_claims=dict(member, tid=other)), None),
+            (dict(member, upstream_claims=dict(member, sub="another")), None),
+            (dict(member, upstream_claims=dict(member, oid=None)), None),
+            (dict(member, oid="invalid", upstream_claims=member), None),
+            (dict(member, tid=None, upstream_claims=member), None),
+            (dict(member, upstream_claims={}), None),
+        ]:
+            token = SimpleNamespace(claims=claims)
+            with patch.object(s, "get_access_token", return_value=token):
+                response = await s.AllowlistGate().on_call_tool(request, check_health)
+                uid = s._caller()[0]
+                assert response["cookies"] is bool(expected), (uid, expected)
+                assert uid == expected if expected else uid.startswith("entra-sub:")
+                assert "fixture-secret-marker" not in repr(response)
+                assert not s.access.authenticated()
+        for token in (None, SimpleNamespace(claims={"tid": tenant})):
+            with patch.object(s, "get_access_token", return_value=token):
+                blocked = AsyncMock()
+                try:
+                    await s.AllowlistGate().on_call_tool(request, blocked)
+                except s.ToolError:
+                    pass
+                else:
+                    raise AssertionError("caller without a stable identity admitted")
+                blocked.assert_not_awaited()
+        # FastMCP validates provider claims and can attach an incomplete
+        # upstream snapshot. Repeated outer or nested subjects must not merge jobs.
+        jobs = {}
+        keys = set()
+
+        async def identity(_):
+            assert not s.access.authenticated()
+            assert s.access.cookie_bytes() is None
+            assert s.media._session_for("https://www.instagram.com/p/example") == (None, None)
+            return s._caller()[0], s.access.scoped("same-video", public=True)
+
+        for claims in (dict(sub="same", upstream_claims=dict(oid=oid)),
+                       dict(sub="same", upstream_claims=dict(oid=other)),
+                       dict(sub="same", upstream_claims=dict(sub="A")),
+                       dict(sub="same", upstream_claims=dict(sub="B")),
+                       dict(sub="different", upstream_claims=dict(sub="A")),
+                       dict(upstream_claims=dict(oid=oid)),
+                       dict(upstream_claims=dict(sub=oid)),
+                       dict(oid=oid, tid=tenant, upstream_claims=dict(oid=other, tid=tenant)),
+                       dict(oid=oid, tid=tenant, upstream_claims=dict(sub=oid))):
+            with patch.object(s, "get_access_token", return_value=SimpleNamespace(claims=claims)):
+                uid, key = await s.AllowlistGate().on_call_tool(request, identity)
+                assert uid.startswith("entra-sub:") and uid not in jobs and key not in keys
+                assert all([(await s.get_transcript(job))["status"] == "error" for job in jobs.values()])
+                jobs[uid] = s.JOBS.create(uid)
+                keys.add(key)
+                assert (await s.get_transcript(jobs[uid]))["status"] == "running"
+        s.JOBS = s.Jobs()
     s._claims = lambda: {}
     try:
         s.AllowlistGate()._check()

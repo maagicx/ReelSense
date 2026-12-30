@@ -1,5 +1,5 @@
 """The cookie policy in media._ytdl: YouTube tries without cookies first and retries
-with them; every other site, TikTok included, gets them straight away. yt-dlp is mocked: no network.
+with them; only matching platform sessions can be used. yt-dlp is mocked: no network.
 
     .venv/bin/python -m unittest discover tests
 """
@@ -27,7 +27,7 @@ class FakeYDL:
         n = len(self.calls)
         self.calls.append(opts.get("cookiefile"))
         if opts.get("cookiefile"):
-            assert os.path.exists(opts["cookiefile"]), "cookie copy missing during the run"
+            assert not opts["cookiefile"].closed, "cookie stream closed during extraction"
         if n in self.stale:
             opts["logger"].warning("[youtube] The provided YouTube account cookies are no longer valid.")
         ydl = mock.MagicMock()
@@ -45,7 +45,7 @@ class WithCookieJar(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         jar = os.path.join(self.tmp.name, "cookies.txt")
         with open(jar, "w") as f:
-            f.write("# Netscape HTTP Cookie File\n")
+            f.write("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tfixture\n")
         for patch in (mock.patch.object(media, "COOKIES_FILE", jar),
                       mock.patch.object(media, "TMP", self.tmp.name),
                       mock.patch.object(media, "TIKTOK_RETRY_PAUSE_S", 0)):
@@ -67,27 +67,28 @@ class CookiePolicy(WithCookieJar):
 
     def test_youtube_public_needs_no_cookies(self):
         fake = FakeYDL()
-        self.assertEqual(self.run_with("https://www.youtube.com/watch?v=x", fake)["run"], 0)
+        self.assertEqual(self.run_with("https://www.youtube.com/watch?v=abcdefghijk", fake)["run"], 0)
         self.assertEqual(fake.calls, [None])
 
     def test_youtube_retries_with_cookies(self):
         fake = FakeYDL(fail={0})
-        self.assertEqual(self.run_with("https://youtu.be/x", fake)["run"], 1)
+        self.assertEqual(self.run_with("https://youtu.be/abcdefghijk", fake)["run"], 1)
         self.assertIsNone(fake.calls[0])
-        self.assertRegex(os.path.basename(fake.calls[1]), r"^t1\..+\.cookies\.txt$")
+        self.assertTrue(fake.calls[1].closed)
 
-    def test_youtube_search_counts_as_youtube(self):
+    def test_owner_youtube_search_keeps_legacy_fallback(self):
         fake = FakeYDL(fail={0})
         self.run_with("ytsearch5:cats", fake)
-        self.assertEqual(len(fake.calls), 2)
+        self.assertIsNone(fake.calls[0])
+        self.assertTrue(fake.calls[1].closed)
 
     def test_youtube_both_fail_gives_user_error(self):
         fake = FakeYDL(fail={0, 1})
         with self.assertRaises(UserError):
-            self.run_with("https://www.youtube.com/watch?v=x", fake)
+            self.run_with("https://www.youtube.com/watch?v=abcdefghijk", fake)
         self.assertEqual(len(fake.calls), 2)
 
-    def test_other_sites_get_cookies_first_and_once(self):
+    def test_other_sites_never_get_youtube_cookies(self):
         for url in ("https://www.instagram.com/p/x/", "https://www.tiktok.com/@a/video/1",
                     "https://x.com/a/status/1"):
             with self.subTest(url=url):
@@ -95,13 +96,13 @@ class CookiePolicy(WithCookieJar):
                 with self.assertRaises(UserError):
                     self.run_with(url, fake)
                 self.assertEqual(len(fake.calls), 1)
-                self.assertIsNotNone(fake.calls[0])
+                self.assertIsNone(fake.calls[0])
 
     def test_tiktok_refused_link_retries_fresh(self):
         fake = FakeYDL(fail={0, 1})
         self.assertEqual(self.run_with("https://www.tiktok.com/@a/video/1", fake)["run"], 2)
         self.assertEqual(len(fake.calls), media.TIKTOK_LINK_ATTEMPTS)
-        self.assertTrue(all(fake.calls))  # same cookies on every try
+        self.assertFalse(any(fake.calls))
 
     def test_tiktok_other_errors_dont_retry(self):
         fake = FakeYDL(fail={0}, error="ERROR: Video unavailable")
@@ -112,21 +113,21 @@ class CookiePolicy(WithCookieJar):
     def test_youtube_403_isnt_retried_as_tiktok(self):
         fake = FakeYDL(fail={0, 1})
         with self.assertRaises(UserError):
-            self.run_with("https://www.youtube.com/watch?v=x", fake)
+            self.run_with("https://www.youtube.com/watch?v=abcdefghijk", fake)
         self.assertEqual(len(fake.calls), 2)  # without, then with cookies
 
     def test_no_cookie_file_means_one_plain_run(self):
         with mock.patch.object(media, "COOKIES_FILE", None):
             fake = FakeYDL(fail={0})
             with self.assertRaises(UserError):
-                self.run_with("https://www.youtube.com/watch?v=x", fake)
+                self.run_with("https://www.youtube.com/watch?v=abcdefghijk", fake)
         self.assertEqual(fake.calls, [None])
 
     def test_cookie_copy_removed_afterwards(self):
         for fail in (set(), {0}, {0, 1}):
             with self.subTest(fail=fail):
                 try:
-                    self.run_with("https://www.youtube.com/watch?v=x", FakeYDL(fail=fail))
+                    self.run_with("https://www.youtube.com/watch?v=abcdefghijk", FakeYDL(fail=fail))
                 except UserError:
                     pass
                 self.assertEqual(self.leftover_copies(), [])
@@ -143,13 +144,13 @@ class CookieMessages(WithCookieJar):
         return str(ctx.exception), "\n".join(logs.output)
 
     def test_stale_youtube_cookies(self):
-        msg, logs = self.error_for("https://www.youtube.com/watch?v=x", FakeYDL(fail={0, 1}, stale={1}))
+        msg, logs = self.error_for("https://www.youtube.com/watch?v=abcdefghijk", FakeYDL(fail={0, 1}, stale={1}))
         self.assertEqual(msg, "The server's YouTube cookies have expired, so YouTube refused the request. "
                               "Ask the server's admin to refresh its cookies.txt.")
         self.assertIn("[cookies] YouTube", logs)
 
     def test_sign_in_with_cookies(self):
-        msg, _ = self.error_for("https://www.youtube.com/watch?v=x", FakeYDL(fail={0, 1}, error=SIGN_IN))
+        msg, _ = self.error_for("https://www.youtube.com/watch?v=abcdefghijk", FakeYDL(fail={0, 1}, error=SIGN_IN))
         self.assertIn("cookies didn't pass it", msg)
         self.assertIn("refresh its cookies.txt", msg)
 
@@ -163,17 +164,15 @@ class CookieMessages(WithCookieJar):
         with mock.patch.object(media, "COOKIES_FILE", None), \
                 mock.patch.object(media.yt_dlp, "YoutubeDL", FakeYDL(fail={0}, error=SIGN_IN)), \
                 self.assertRaises(UserError) as ctx:
-            media._ytdl("https://www.youtube.com/watch?v=x", {}, "t1")
+            media._ytdl("https://www.youtube.com/watch?v=abcdefghijk", {}, "t1")
         self.assertIn("this server has no cookies.txt", str(ctx.exception))
 
-    def test_tiktok_403_with_cookies_blames_them(self):
-        msg, logs = self.error_for("https://www.tiktok.com/@a/video/1", FakeYDL(fail={0, 1, 2}))
-        self.assertEqual(msg, "TikTok refused the download (HTTP 403) even with the server's cookies: "
-                              "its TikTok cookies are probably missing or expired. "
-                              "Ask the server's admin to refresh its cookies.txt.")
-        self.assertIn("[cookies] TikTok", logs)
-        self.assertNotIn("unable to download video data", logs)
-        self.assertNotIn("unrecognised", logs)
+    def test_tiktok_403_stays_anonymous_for_owner(self):
+        fake = FakeYDL(fail={0, 1, 2})
+        msg, logs = self.error_for("https://www.tiktok.com/@a/video/1", fake)
+        self.assertNotIn("with the server's cookies", msg)
+        self.assertFalse(any(fake.calls))
+        self.assertNotIn("[cookies]", logs)
 
     def test_403_without_cookie_file(self):
         with mock.patch.object(media, "COOKIES_FILE", None), \
@@ -186,7 +185,7 @@ class CookieMessages(WithCookieJar):
     def test_other_failures_dont_blame_cookies(self):
         fake = FakeYDL(fail={0, 1}, error="ERROR: [youtube] x: Video unavailable")
         with mock.patch.object(media.yt_dlp, "YoutubeDL", fake), self.assertRaises(UserError) as ctx:
-            media._ytdl("https://www.youtube.com/watch?v=x", {}, "t1")
+            media._ytdl("https://www.youtube.com/watch?v=abcdefghijk", {}, "t1")
         self.assertEqual(str(ctx.exception), "The video is private, removed or unavailable.")
 
 

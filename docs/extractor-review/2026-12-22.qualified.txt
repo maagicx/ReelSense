@@ -1,0 +1,6 @@
+yt-dlp[default,curl-cffi]==2026.12.22.232701.dev0
+yt-dlp-ejs==0.9.0
+curl-cffi==0.17.2b1
+brotli==1.2.1
+mutagen==1.48.1
+pycryptodomex==3.24.2

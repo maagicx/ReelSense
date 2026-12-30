@@ -90,7 +90,7 @@ try {
                 else { '2026.11.4.232659' }
                 return
             }
-            '^run ' { 'Image commit=unknown concurrency=2 download_MiB=512 frame_MiB=256'; 'yt-dlp[default,curl-cffi]==2026.1.1' }
+            '^run ' { 'Image commit=unknown concurrency=2 download_MiB=512 frame_MiB=256'; if ($policyProof) { 'Cookie policy verified SEC-02A' }; 'yt-dlp[default,curl-cffi]==2026.1.1' }
             '^create ' {
                 $script:createdNet = $args[([array]::IndexOf($args,'--network') + 1)]
                 'new'
@@ -165,16 +165,24 @@ try {
     Assert-True (!($calls -match '^exec .*smoke.sh')) 'optional smoke disabled'
     Exercise Update '^exec .*smoke.sh' $false $false
     Assert-True ($calls -contains 'start old') 'smoke rollback'
+    Assert-True ($calls -match 'COOKIES_FILE= -e COOKIE_SHARED=0 -e COOKIE_OWNER_ID= new sh /app/smoke.sh') 'anonymous update'
     Assert-True (!(Test-Path extractor.approved.lock)) 'premature promotion'
     Exercise Update never $false $false
     Assert-True ($calls -match 'cookies.txt:/cookies') 'production cookie'
     Assert-True (Test-Path extractor.approved.lock) 'missing promotion'
     $promoted = Get-Content extractor.approved.lock -Raw
+    $policyProof = $true
+    Add-Content .env 'COOKIE_SHARED=1' -Encoding ASCII
+    $beforePolicy = Get-Content .env -Raw
     Exercise Update '^exec .*smoke.sh' $false $false
+    Assert-True ($calls -contains 'start old') 'policy rollback did not restore guarded predecessor'
+    Assert-True ((Get-Content .env -Raw) -ceq $beforePolicy) 'rollback changed cookie policy'
     Assert-True ((Get-Content extractor.approved.lock -Raw) -eq $promoted) 'failed update replaced previous pins'
     Exercise Update never $false $false
     Assert-True ((Get-Content extractor.approved.lock.previous -Raw) -eq $promoted) 'pin backup'
     Exercise Update never $false $false
+    Set-Content .env 'RS_CPUS=1.5' -Encoding ASCII
+    $policyProof = $false
     Exercise Run never $false $true
     foreach ($expected in ((Join-Path $root '.env.auth'),'Environment=staging','container=reelsense-server-auth',
                             'target=reelsense-server:auth','host_port=8011','branch=unknown','commit=unknown',
@@ -198,6 +206,23 @@ try {
     Set-Content cookies.auth.txt 'synthetic' -Encoding ASCII
     Exercise Run never $false $true
     Assert-True ($calls -match 'cookies.auth.txt:/cookies') 'staging cookie'
+    Add-Content .env.auth 'COOKIE_SHARED=1' -Encoding ASCII
+    Exercise Run missingPolicy $false $true
+    Assert-True (!($calls -match '^(stop|rm|rename|create) ')) 'older image must not bypass policy'
+    $policyProof = $true
+    Exercise Deploy '/app/preflight.py' $false $true
+    Assert-True (!($calls -match '^(stop|rm|rename|create) ')) 'invalid policy disturbed predecessor'
+    Exercise Run never $false $true
+    Assert-True (!$messages.Contains('11111111-')) 'policy identity disclosure'
+    Add-Content .env.auth 'COOKIE_OWNER_ID=entra:fixture' -Encoding ASCII
+    Exercise Run conflict $false $true
+    Assert-True (!$calls) 'conflict reached Docker'
+    $policyProof = $false
+    foreach ($bad in 'COOKIE_SHARED=true','COOKIE_SHARED=',"COOKIE_SHARED=0`nCOOKIE_SHARED=1") {
+        Set-Content .env.auth $bad -Encoding ASCII
+        Exercise Run invalid $false $true
+        Assert-True (!$calls) 'invalid shared mode reached Docker'
+    }
     Set-Content .env.auth 'DEPLOYMENT_ENV=production' -Encoding ASCII
     Exercise Run invalid $false $true
     Assert-True (!$calls) 'environment mismatch'
