@@ -16,7 +16,7 @@ It still uses what the platforms do provide, such as chapters, most-replayed mom
 - identify the music in a video and find tracks on Spotify or Apple Music
 - tell Claude what it did on each job, step by step with timings, so Claude can explain a failure or a slow call
 
-In clients that support MCP Apps (claude.ai), videos, channels, frames and music show as cards.
+ReelSense supplies cards for compatible MCP Apps clients. Presentation depends on the client. Structured results remain useful without card rendering.
 
 > **Before you run it:** downloading from a platform may break its terms, and the videos belong to their creators. Read [Responsible use](#responsible-use): you are responsible for what your server fetches.
 
@@ -24,6 +24,8 @@ In clients that support MCP Apps (claude.ai), videos, channels, frames and music
 Claude / ChatGPT ──HTTPS + sign-in──▶ your tunnel or reverse proxy ──▶ container :8010
                      yt-dlp → ffmpeg → Deepgram → transcript
 ```
+
+See the [architecture and code map](docs/architecture.md) for request handling, storage and trust boundaries.
 
 ## Tools
 
@@ -101,6 +103,8 @@ In claude.ai, each prompt was asked in a new chat:
 
 ## Deploy
 
+These instructions describe a new, standalone installation. If an existing host uses a shared connector, custom scheduler or guarded deployment overlay, consult its operator runbook first. Do not mix Compose and Windows launcher volumes or start a second connector for an existing tunnel.
+
 Do the steps in this order. The public address comes first because the sign-in app needs it.
 
 ### 1. Get the code
@@ -153,9 +157,9 @@ This is for a first try only. Every restart gives a new address, so you'd have t
 
 ### 3. Set up sign-in
 
-Users sign in with the provider set in `AUTH_PROVIDER` (Google by default). Signing in only proves who someone is. **`ALLOWED_USERS`** in `.env` decides who gets in: email addresses, whole domains (`@example.com`) or GitHub usernames. To add or remove someone later, edit the list and restart.
+Users sign in through `AUTH_PROVIDER` (Google by default). Google and GitHub require `ALLOWED_USERS`. OIDC and Entra can enforce membership upstream. For Entra, require enterprise application assignment and review guest access. Local user and group restrictions apply in addition to the provider when configured. Recreate the container after changing its environment.
 
-Whichever provider you use, the redirect (callback) URL is `https://<your-host>/auth/callback`. Put the app's client ID and secret in `.env` as `AUTH_CLIENT_ID` and `AUTH_CLIENT_SECRET`.
+Whichever provider you use, the redirect (callback) URL is `https://<your-host>/auth/callback`. Put the app's client ID and secret in `.env` as `AUTH_CLIENT_ID` and `AUTH_CLIENT_SECRET`. Entra also accepts the legacy `ENTRA_CLIENT_ID` and `ENTRA_CLIENT_SECRET` as fallbacks. Avoid conflicting values.
 
 <details open>
 <summary><b>Google</b> (default, <code>AUTH_PROVIDER=google</code>)</summary>
@@ -229,10 +233,10 @@ docker compose up -d --build                      # options B and C
 ```
 
 The first build takes a few minutes. Then check:
-- `docker compose logs -f reelsense` should show `transcribe-mcp on :8010 … auth=google allowlist=on`. If it says `FATAL:` instead, fix the value it names in `.env` and run the same command again.
-- `https://<your-host>/healthz` in a browser should show `ok`. If it doesn't, the problem is the tunnel or Funnel, not the server.
+- Check `docker compose logs --tail 50 reelsense` privately for successful startup and the expected provider. The startup allowlist flag describes local rules. It cannot establish whether Entra assignment is required.
+- `https://<your-host>/healthz` should return `ok`. If it fails, check local health first, then the proxy or tunnel. Confirm sign-in and the protected MCP endpoint separately.
 
-Sign-in state and the transcript and music caches live in the Docker volume `reelsense-data`. Keep it: deleting it signs everyone out.
+Compose stores sign-in state and caches under the logical volume `reelsense-data`. Its Docker name normally includes the project prefix. Preserve the actual volume, signing material and provider configuration together.
 
 On Windows you can also use the scripts instead of Compose: `build.bat`, then `run.bat`, and `tunnel.bat` for the Cloudflare Tunnel (option A; it reads `CLOUDFLARE_TUNNEL_TOKEN` from `.env` and runs cloudflared in its own container). Use a local Windows checkout with PowerShell 5.1, curl.exe and Docker Desktop in Linux container mode. `deploy.bat` pulls, builds and restarts in one step; `update.bat` refreshes yt-dlp. The scripts' container is called `reelsense-server`, and its data lives in the volume `transcribe-mcp-data` (named before the rename; keep it).
 
@@ -257,11 +261,11 @@ Then try: *"Transcribe https://www.youtube.com/watch?v=… and summarise it."* I
 
 ## Keep it running
 
-- **Update ReelSense:** `git pull`, then the same `docker compose … up -d --build` command as in step 5.
-- **Refresh yt-dlp weekly.** Platforms break it often; an `HTTP 403` in the `[yt-dlp]` log lines that keeps coming back is the usual sign (refresh `cookies.txt` too, if you use one). Occasional TikTok 403s are normal, see below. Run `docker compose build --build-arg YTDLP_BUILD=$(date +%s)`, then `docker compose up -d`. Windows users of the scripts can schedule `update.bat` instead. It checks that the new build starts and can still read a real video, and rolls back to the previous one if not.
+- **Update ReelSense.** Back up state, drain requests and select an approved revision. Follow the [deployment and recovery checklist](docs/release-1-operations.md) for your launch method. Replacing a managed image with a stock build can remove operator extensions.
+- **Review yt-dlp regularly.** A repeated extraction failure can indicate a platform change or expired session. The Windows `update.bat` performs a live production replacement. It has no idle reservation and may change companion packages. Do not schedule it as a substitute for a site-managed updater. See [extractor promotion](docs/release-1-operations.md#extractor-approval-and-promotion) for candidate review and Compose differences.
 - **Read the log** with `docker compose logs -f reelsense` or `docker logs -f reelsense-server`. Transcription and music log job IDs, caller pseudonyms, platform categories and elapsed time. Check the cookies warnings if extraction needs a fresh session.
-- **Builds** use `extractor.lock` unless a local `extractor.approved.lock` exists. A successful Windows update promotes the verified versions to that ignored file. Keep it across branch switches. Review and copy the pins into the tracked lock to reproduce them on other machines. Windows launchers refuse silent extractor downgrades. Direct Compose builds require operator-managed promotion. See the [branch testing and rollback checklist](docs/release-1-operations.md).
-- **Users:** edit `ALLOWED_USERS`, then run `docker compose up -d`. Compose recreates the container when `.env` changes.
+- **Extractor versions.** Normal builds prefer local `extractor.approved.lock` over `extractor.lock`. Keep the override and its prior version across branch changes. For the 1.6.0 qualified extractor set see the [reference manifest](docs/extractor-review/2026-12-22.qualified.txt). Later approved installations may have advanced. Do not replace a newer lock with the release reference.
+- **Users.** Apply the access policy for your selected provider. For Compose, recreate the service after changing environment settings. Review access to any shared credentials at the same time.
 - **Python dependencies** are locked to exact versions in `requirements.txt`, so a rebuild installs what was tested. To update them, edit `requirements.in` if needed, run `./lock.sh`, then rebuild and test. Deno and cloudflared are pinned too: change the tag in the `Dockerfile`, `release.ps1` or `docker-compose.yml`.
 - **The host port** (8010) is published to this machine only, for Tailscale Funnel, a local proxy or a health check. The Cloudflare Tunnel doesn't need it. If a reverse proxy on another machine has to reach the server, set `HOST_BIND=0.0.0.0` in `.env` (Compose).
 
@@ -281,13 +285,13 @@ Authenticated `health` reports application version, image commit, UTC build date
 
 Transcription and visual search report `cache_hit` for transcript reuse, `transcription_provider_called` and `embedding_provider_called` for HTTP attempts, `matching_method` for actual matching, `processing_duration_ms` for worker time or the visual search through frame retrieval, and `speaker_count` for reliable labels. Null means unknown or inapplicable. Polling returns the original job observations. Legacy `match_method` describes configuration. Individual match scores are ranking values. Provider flags cannot establish billing. Each new transcription or visual search takes an hourly processing slot even on a transcript cache hit. Polling an existing job takes no new slot.
 
-`FRAME_DOWNLOAD_MAX_MB` limits the whole-video fallback when direct frame reads fail. The effective ceiling is the smaller of this setting and `DOWNLOAD_MAX_MB` (512 MiB by default). The default stays at 50 MiB to preserve existing resource budgets. Staging uses 256 MiB for longer TikTok videos. Two such downloads can occupy 512 MiB of the 2 GiB scratch volume before fragments, audio, conversion and other workloads. Prefer a smaller known-fit format. Unknown sizes remain subject to transfer and completed-file checks. A missing file alone cannot establish oversize.
+`FRAME_DOWNLOAD_MAX_MB` limits the whole-video fallback when direct frame reads fail. The effective ceiling is the smaller of this setting and `DOWNLOAD_MAX_MB` (512 MiB by default). The default stays at 50 MiB to preserve existing resource budgets. A 256 MiB override can accommodate longer videos when the host has sufficient headroom. Two such downloads can occupy 512 MiB of the 2 GiB scratch volume before fragments, audio, conversion and other workloads. Prefer a smaller known-fit format. Unknown sizes remain subject to transfer and completed-file checks. A missing file alone cannot establish oversize.
 
 Compose and Windows scripts read the resource defaults from [.env.example](.env.example). Two active tool calls and ten waiting calls are allowed by default, with four outstanding per caller. Overflow returns a busy error before quota use. Polling and help remain available. `MAX_WAIT_S` controls when a transcript returns a job ID. `JOB_TIMEOUT_S` limits processing cooperatively after admission. `DOWNLOAD_TIMEOUT_S` applies to download progress. Blocking extractors may overrun these deadlines. Docker scratch is a 2 GB tmpfs charged against the 6 GB memory budget. Two simultaneous 512 MiB source files alone consume 1 GiB of scratch. See the [memory budget and load test](docs/release-1-operations.md#memory-budget-and-load-test) before choosing limits.
 
 Per-user hourly caps, the longest video allowed and a monthly AudD cap are all set in `.env`. Deepgram and AudD charge per use, so check their pricing before you open the server to other people.
 
-ReelSense checks submitted media hostnames and direct page and image requests against public DNS answers. Links with embedded credentials are refused. DNS can change between validation and connection, and yt-dlp and ffmpeg can contact additional destinations. Windows and Compose launches now install a mandatory per-container nftables policy before starting the app. This requires Linux containers with NET_ADMIN during setup and Docker embedded DNS. The service runs without capabilities. Private, special-use and loopback destinations are restricted. Use optional `REELSENSE_DENY_CIDRS` for additional locally routed networks. Public HTTP(S) and DNS still carry risk. See the [SEC-01 review and rollback procedure](docs/release-1-egress-staging.md) before upgrading. The first Windows replacement of an unfiltered service requires an explicit legacy rollback decision. Existing containers are unchanged until replaced.
+ReelSense checks submitted media hostnames and direct page and image requests against public DNS answers. Links with embedded credentials are refused. DNS can change between validation and connection, and yt-dlp and ffmpeg can contact additional destinations. Windows and Compose launches now install a mandatory per-container nftables policy before starting the app. This requires Linux containers with NET_ADMIN during setup and Docker embedded DNS. The service runs without capabilities. Private, special-use and loopback destinations are restricted. Use optional `REELSENSE_DENY_CIDRS` for additional locally routed networks. Public HTTP(S) and DNS still carry risk. Read the [runtime boundaries](SECURITY.md#runtime-boundaries) before upgrading. The first Windows replacement of an unfiltered service requires an explicit legacy rollback decision. Existing containers are unchanged until replaced.
 
 Treat comments, transcripts, metadata, frames and links as untrusted source material. Keep the source URL with quoted passages. Configure clients to ask before opening links, decoding and visiting QR destinations, or taking actions suggested in retrieved material.
 
@@ -306,7 +310,7 @@ Only process content that you own, are authorised to use, is licensed for your u
 
 - **No media is kept.** ReelSense downloads a video's audio (or a few frames) to analyse it and deletes it when the job ends. It returns transcripts, frames and metadata to the person who asked, and never serves or re-publishes the video.
 - **No getting around protections.** Don't use ReelSense to bypass DRM, paywalls, private access controls or other technical protection measures. Private, members-only and login-only content is out of scope.
-- **Cookies are for bot checks on public videos only.** If you give the server a `cookies.txt`, use a spare account of your own, never someone else's session, and don't share the file. Having access through an account doesn't mean you may download or transcribe what it can see. The account can also be flagged or suspended.
+- **Protect platform accounts.** Use dedicated non-personal sessions only for authorised processing of public material. Never distribute the export. The shared YouTube path checks public eligibility. Other supported platforms can expose content visible to the account. Restrict the account itself and every user who can invoke it. Access does not confer permission to download. Sessions may expire or be revoked across deployments.
 - **Platforms can block you.** Heavy use can get the server's IP address rate-limited or banned.
 - **Respect creators.** Use what ReelSense returns for research, accessibility, summaries and quotes, not to re-upload or redistribute their work or full transcripts of it.
 - **The paid services have their own terms.** By using Deepgram, AudD, Voyage AI, Spotify and Apple's search API you accept their terms as the operator. Deepgram and AudD, for example, require you to have the rights to the audio you send them.
@@ -329,15 +333,13 @@ What the server keeps:
 - **Transcripts** for 7 days (`TRANSCRIPT_CACHE_TTL_S`), with their Voyage vectors, in `transcript_cache.sqlite` in the data volume. **Music results** for 90 days (7 days for no match), in `music_cache.sqlite`. Private keys incorporate the caller and credential context as a digest. Contents remain readable to database administrators.
 - **Logs** can correlate repeated actions by pseudonym. Docker keeps up to three 10 MB files for the server by default. Windows update.log rolls over on the next update after 10 MB and keeps one previous file. Restrict access to logs, backups and proxy logs separately.
 
+Only eligible whole-video transcripts are cached. A hit still requires metadata lookup and consumes an hourly processing slot. Repeating a section or chapter can call Deepgram again.
+
 `CACHE_POLICY=private` isolates reuse by caller. `public` permits cross-user transcript reuse only when a fresh anonymous YouTube probe reports public availability. Unknown availability, authenticated sessions, vectors and music remain private. `disabled` skips result cache reads and writes. It still keeps short-lived in-memory jobs, OAuth state and AudD usage. A repeat call can cost money. None of these modes deletes existing data on selection.
 
 Expiry makes a record unreadable immediately. The standard server also removes up to 500 expired rows per cache table at startup and every hour. Writes still prune expired records. Backlogs, downtime and database locks can delay removal. SQLite can retain freed pages, and backups keep their own copies. Apply a separate retention policy to backups. Stop new requests and let active jobs finish before manual clearing.
 
-To clear the transcripts and their vectors, delete their file: `docker compose exec reelsense rm -f /data/transcript_cache.sqlite`. To clear the music results, empty their table but keep the file, which also holds this month's AudD count:
-
-```
-docker compose exec reelsense python -c "import sqlite3; c = sqlite3.connect('/data/music_cache.sqlite'); c.execute('DELETE FROM music'); c.commit()"
-```
+For approved cache maintenance, drain and stop all writers, back up state and use an offline copy first. Clear transcript entries and associated vectors consistently. Preserve the usage ledger if clearing music results. Do not unlink an open SQLite database or remove its sidecars independently.
 
 Don't delete the whole volume unless you also want everyone signed out.
 

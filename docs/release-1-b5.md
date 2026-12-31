@@ -1,10 +1,10 @@
 # Gate B5 — shared platform sessions (SEC-02A)
 
-Local review proposal for 1.6.0. Publication, staging and production each require separate approval. B4's one-shot plan and launcher fingerprint are obsolete for B5.
+The session policy below shipped in 1.6.0. The final qualification section is historical evidence, not an active rollout instruction.
 
 ## One export and one switch
 
-Keep mandatory enterprise application assignment enabled. In this private installation, every authorised ReelSense caller with verified resource identity, including assigned guests, may use the dedicated accounts when sharing is enabled. Review assignments before enabling sharing and after membership changes. The application does not enforce a three-person cap or maintain another membership list. No individual object IDs need to be configured.
+Keep mandatory enterprise application assignment enabled. In shared mode, every authorised ReelSense caller with verified resource identity, including assigned guests, may use the dedicated accounts when sharing is enabled. Review assignments before enabling sharing and after membership changes. The application does not enforce a three-person cap or maintain another membership list. No individual object IDs need to be configured.
 
 For a separately approved window, use the actual checkout's private environment file. Keep AUTH_PROVIDER=entra and the existing tenant GUID, client, secret, signing key and OAuth configuration. The relevant settings are:
 
@@ -43,6 +43,8 @@ Each extraction attempt gets its own writable in-memory text stream containing o
 Entra assignments govern access, while job ownership and private cache keys continue to use individual identities. FastMCP provider claims and nested identity snapshots remain distinct. Shared credentials require an authenticated Entra token with a valid object GUID and the configured resource tenant GUID together in the provider claims. When a nested snapshot exists it must supply both values. Any outer tenant or object evidence must independently supply the same pair, and any outer subject must agree with the snapshot. The resolved caller must match that resource object exactly. Missing, foreign or conflicting evidence never grants a session. A usable fallback identity gets anonymous extraction with a separate private job and cache scope. Requests without a usable identity are rejected. Assignment is enforced by Entra. Changing the export or policy can cause cold misses and additional provider usage. No cache migration is required.
 
 ## Targeted requalification after approval
+
+> Historical B5 test sequence. The one-time exception and candidate-specific checks are not standing approvals.
 
 1. Verify the newly approved B5 revision, clean staging checkout, existing guarded B4 identity, independent recovery image and suitable encrypted staging recovery point. Preserve configuration, signing material, previous export, volume and lock state. Capture neighbouring identities passively. Do not touch production, the scheduler or the shared tunnel.
 2. Require the staging override to match the [qualified B4 reference](extractor-review/2026-12-22.qualified.txt) SHA256 `60360496a7ed851bb020ba1fdf74e884d17dbe2868752acc4b1c2d8175104333`. Do not refresh or downgrade. Run the Python suite and tests/release-offline.ps1. Rehearse missing file, invalid settings, failed smoke and guarded rollback only in disposable fixtures.

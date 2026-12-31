@@ -1,6 +1,6 @@
 # Windows Docker Desktop network migration
 
-Use the Windows launcher checkout on AI-Agent. Run each phase only after its own approval. No Cloudflare dashboard edits, tunnel recreation, live application network disconnects or unrelated service changes are needed. Allow a brief interruption to the selected application. Adding a network to the running shared connector changes its routing table, so check all existing routes after each phase.
+For an unmigrated installation use its Windows launcher checkout. This is a migration reference. Skip completed migrations. Run each phase only after its own approval. No Cloudflare dashboard edits, tunnel recreation, live application network disconnects or unrelated service changes are needed. Allow a brief interruption to the selected application. Adding a network to the running shared connector changes its routing table, so check all existing routes after each phase.
 
 | Bridge | After staging | After later production approval |
 | --- | --- | --- |
@@ -14,13 +14,11 @@ Keep the service origins `http://reelsense-server:8010` and `http://reelsense-se
 
 1. Use the actual local checkout with the target environment file, cookie file if used and approved extractor pins. Confirm Docker context and that Docker Desktop uses Linux containers. Confirm the existing shared network has normal gateway priority 0. The Docker CLI and engine must support gateway priority. Stop on errors or unexpected state. Do not upgrade Docker Desktop during migration.
 2. Pause competing deployments and scheduled refreshes, drain jobs on the selected target and verify the configuration and recoverable data backup. Migration reuses the **actual running image ID**, re-reads the target's environment, cookies and launch limits, and reuses its named /data volume. Reconcile configuration drift first. It requires a running Windows-managed application with preflight.py and the existing running tunnel.
-3. Check the branch before pulling. Compare HEAD to the approved revision. Do not switch to older launchers after migration. They hard-code the shared network.
+3. Compare the checkout with the approved revision and require a clean tree. Older launchers hard-code the shared network.
 
 ```powershell
-if ((git branch --show-current) -ne 'release/1-security-hardening') { throw 'Wrong branch' }
+git branch --show-current
 git status --short
-git pull --ff-only origin release/1-security-hardening
-if ($LASTEXITCODE) { throw 'Pull failed' }
 git rev-parse HEAD
 Resolve-Path .\.env.auth
 docker context show
@@ -114,4 +112,4 @@ For a fresh Windows installation start the applications before creating the conn
 
 The standalone Compose project already isolates its service and optional connector on a project-scoped default network with its own volume. Its service DNS name is reelsense. Preserve that project and volume. Do not enable its tunnel profile alongside the Windows tunnel or use Compose to manage these Windows containers.
 
-See [SEC-01 outbound recommendations](release-1-egress.md) for the remaining boundary.
+See [runtime boundaries](../SECURITY.md#runtime-boundaries) for the remaining boundary.

@@ -1,11 +1,13 @@
 # Release 1 operator checklist
 
+> **Stock launchers only.** This guide applies to standalone deployments. A host with its own updater or image overlay needs its private runbook. Generic replacement can remove that overlay. Nothing here authorises a live change.
+
 ## Outbound policy
 
 Before wider access, exercise an isolated deployment with synthetic content and no real credentials. Inventory yt-dlp and Deno extractor traffic, ffmpeg remote streams, ffprobe and local clip processing, TikTok pages, slides and profile images, card proxy fetches, and separate client-side card image loads. The same server also needs configured OAuth discovery and token endpoints, Deepgram, and enabled AudD, Voyage, Spotify and Apple endpoints. Cloudflared is a separate container.
 
 1. On Linux, isolate the media workload on a dedicated bridge. Apply default-deny outbound rules before starting it. Cover forwarded traffic (DOCKER-USER for Docker's iptables backend or an equivalent forward hook for nftables), host INPUT and the workload namespace OUTPUT for loopback. Preserve established replies, local health checks and DNS only to the designated resolver. Restrict new connections to required public web destinations. Deny both address families for host addresses including public aliases, bridge peers, LAN, VPN, metadata, link-local, reserved and other non-public ranges. Cover translated addresses and proxy routes. Keep private identity services separate from downloader access.
-2. Windows and Compose candidates now enforce policy in the container network namespace. Review [SEC-01 deployment gates](release-1-egress-staging.md) before any replacement. Check additional local routes and public aliases. Use a separate boundary if these risks cannot be controlled with destination filtering.
+2. Windows and Compose candidates now enforce policy in the container network namespace. Review [runtime boundaries](../SECURITY.md#runtime-boundaries) before any replacement. Check additional local routes and public aliases. Use a separate boundary if these risks cannot be controlled with destination filtering.
 3. After recreation test a controlled public download and HTTPS redirect, extractor-selected stream, manifest segment, thumbnail and subprocess fetch against synthetic IPv4 and IPv6 sinks. Include changed DNS answers and host aliases. Require zero internal sink connections, public success, unchanged sign-in and healthy service. Record firewall counters, effective routes and image IDs. Repeat after restart. Mocks cannot certify this.
 
 ## Configuration and migration
@@ -21,7 +23,7 @@ Windows accepts positive decimal CPU counts from 0.01 with at most four integral
 | RS_PIDS | 256 | Process and thread ceiling |
 | RS_SCRATCH | 2g | Disposable RAM-backed /scratch, separate from /data |
 | DOWNLOAD_MAX_MB | 512 | yt-dlp source cap. Converted audio has a separate 200 MiB limit |
-| FRAME_DOWNLOAD_MAX_MB | 50 | Whole-video frame fallback in MiB, capped by DOWNLOAD_MAX_MB. Staging uses 256 |
+| FRAME_DOWNLOAD_MAX_MB | 50 | Whole-video frame fallback in MiB, capped by DOWNLOAD_MAX_MB. 256 is an example override |
 | DOWNLOAD_TIMEOUT_S | 900 | Download progress deadline in seconds |
 | JOB_TIMEOUT_S | 1800 | Cooperative processing budget in seconds |
 | CONCURRENCY | 2 | Existing worker setting now also limits active media and lookup calls |
@@ -57,7 +59,11 @@ These are estimates for the supplied settings, independent of host specification
 
 ## Extractor approval and promotion
 
-Normal builds across both launch paths prefer the local ignored extractor.approved.lock over extractor.lock. A refresh explicitly requests a new candidate. The Windows update command is a live deployment. Scheduling it delegates approval to the offline build tests, preflight, health and live extraction smoke checks. After success it atomically saves the resolved extractor pins beside the scripts. A prior local lock is backed up as extractor.approved.lock.previous. Candidate failure retains the prior lock. Avoid concurrent builds or refreshes.
+The [1.6.0 reference](extractor-review/2026-12-22.qualified.txt) has SHA256 `60360496a7ed851bb020ba1fdf74e884d17dbe2868752acc4b1c2d8175104333` with LF endings. Verify exact bytes when reproducing this set in a clean build. Preserve the prior override and never silently lower installed versions. A manifest records versions, not every image layer. Archive the verified image separately.
+
+The stock launcher compares yt-dlp versions. It does not independently enforce the entire dependency set or prevent replacing a busy service. Check all resolved packages and companion constraints, require anonymous public extraction, and arrange an idle window. Do not enable legacy rollback for a guarded predecessor. A managed updater can have stricter rules.
+
+Normal builds across both launch paths prefer the local ignored extractor.approved.lock over extractor.lock. A refresh explicitly requests a new candidate. The Windows update command is a live deployment. It runs offline build tests, preflight, health and live extraction smoke checks. After success it atomically saves the resolved extractor pins beside the scripts. A prior local lock is backed up as extractor.approved.lock.previous. Candidate failure retains the prior lock. Avoid concurrent builds or refreshes.
 
 For human approval before deployment, leave scheduling off. Build a separate candidate using `docker build --build-arg YTDLP_BUILD=refresh-1 -t reelsense-server:candidate .` with a fresh token. Record image ID, registry digests, ffmpeg, Deno and `/app/resolved.txt`. Scan the image and dependencies. Test on a disposable instance with the same revision, including the separately authorised `smoke.sh` extractor check. Record the exact extractor pins in extractor.lock preserving extras. Reconcile or archive any local override explicitly before rebuilding. Verify the rebuilt manifest and health. Direct Compose refreshes do not write the Windows lock. Promote tested pins before further Compose builds. Keep tested images because base and apt inputs still move.
 
@@ -71,21 +77,20 @@ For interrupted recovery inspect container names, IDs, mounts and the saved reco
 
 ## Final staging retest
 
-**For the first guarded deployment follow the [SEC-01 procedure](release-1-egress-staging.md) instead of the generic cutover below.**
+**Historical qualification example.** Do not replay a first migration, switch branches or run a live cutover on an existing guarded deployment. For a new instance, plan a separate guarded recovery and review [security boundaries](../SECURITY.md#runtime-boundaries).
 
-Only the operator runs these commands on AI-Agent. From the actual staging checkout verify the expected revision and absolute file location. Do not print the environment file or unfiltered Docker inspection output.
+These examples are for a separately approved staging host. From the actual staging checkout verify the expected revision and absolute file location. Do not print the environment file or unfiltered Docker inspection output.
 
 ```powershell
 git branch --show-current
 git status --short
-git pull --ff-only origin release/1-security-hardening
 git rev-parse HEAD
 Resolve-Path .\.env.auth
 powershell.exe -NoProfile -File .\tests\release-offline.ps1
 docker inspect --format '{{.Id}} {{.Image}} {{range .Mounts}}{{.Name}} {{.Destination}} {{end}}' reelsense-server-auth
 ```
 
-Stop before pulling if the branch differs or the checkout has unexpected changes. Compare HEAD with the approved SHA. Follow the backup and drain procedure above. Set these lines once in the checkout's .env.auth, preserving Entra configuration, keys, limits and storage. A file in the parent directory has no effect.
+Stop if the branch differs or the checkout has unexpected changes. Select the approved revision separately. Compare HEAD with the approved SHA. Follow the backup and drain procedure above. Set these lines once in the checkout's .env.auth, preserving Entra configuration, keys, limits and storage. A file in the parent directory has no effect.
 
 ```dotenv
 DEPLOYMENT_ENV=staging
@@ -108,7 +113,7 @@ docker exec -u app reelsense-server-auth df -h /scratch
 - Verify the printed path, staging target, port 8011, checkout and image SHA, Docker limits, concurrency, global and effective frame limits. Compare image IDs and confirm transcribe-mcp-auth-data at /data. Verify public health returns only ok through the tunnel.
 - Recheck Entra session continuity, denied caller, 14 tools, help and authenticated health. Check UTC date, uptime increasing, private cache and 256 MiB effective fallback. Recheck metadata, comments, short links and frames including the 14-minute case.
 - Use mocked providers on a disposable copy for uncached and repeated requests, visual ranking, provider failure, quota use and partial diarization. Any live provider calls require separate approval. Check matching scores, actual fallback method, JPEG delivery and identical cached segments. Check cross-user denial, cookie absence and expiry.
-- Exercise two jobs plus a waiter, cancellation and cleanup. Sample stats and scratch repeatedly during and after load. The reported 8 CPUs and 15.09 GB are shared engine capacity. Check concurrent services, OOM events, logs, rotation, deadlines and disk headroom. Repeat failure rehearsals and outbound isolation checks above on a disposable engine. Record actual recovery IDs and OAuth continuity before approving production.
+- Exercise two jobs plus a waiter, cancellation and cleanup. Sample stats and scratch repeatedly during and after load. Account for shared Docker engine capacity. Check concurrent services, OOM events, logs, rotation, deadlines and disk headroom. Repeat failure rehearsals and outbound isolation checks above on a disposable engine. Record actual recovery IDs and OAuth continuity before approving production.
 
 ## Recovery tag retention
 
@@ -124,4 +129,4 @@ Protect all container image IDs, both current tags, each target's :prev, the las
 
 ## Windows network segmentation
 
-Follow the [staging-first migration and rollback procedure](release-1-networks.md) from the actual launcher checkout. Ordinary Run, Deploy and Update preserve an existing legacy shared installation until explicit migration. Do not run tunnel.bat during migration. Review the [separate outbound options](release-1-egress.md) before treating SEC-01 as complete.
+Follow the [staging-first migration and rollback procedure](release-1-networks.md) from the actual launcher checkout. Ordinary Run, Deploy and Update preserve an existing legacy shared installation until explicit migration. Do not run tunnel.bat during migration. A bridge separates peers. Keep the per-container firewall enabled as well.
