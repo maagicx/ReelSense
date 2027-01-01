@@ -25,8 +25,6 @@ Claude / ChatGPT ──HTTPS + sign-in──▶ your tunnel or reverse proxy ─
                      yt-dlp → ffmpeg → Deepgram → transcript
 ```
 
-See the [architecture and code map](docs/architecture.md) for request handling, storage and trust boundaries.
-
 ## Tools
 
 | Tool | What it does |
@@ -53,24 +51,24 @@ In claude.ai, each prompt was asked in a new chat:
 
 <table>
 <tr>
-<td width="50%"><b>Transcript and video card</b><br><i>"Who made this video and what do they say?"</i><br><img src="docs/images/claude-video-card.png" alt="Video card and transcript summary in claude.ai"></td>
-<td width="50%"><b>A TikTok, with frames</b><br><i>"Summarise this TikTok"</i><br><img src="docs/images/claude-tiktok-frames.png" alt="TikTok video card and frame gallery in claude.ai"></td>
+<td width="50%"><b>Transcript and video card</b><br><i>"Who made this video and what do they say?"</i><br><img src=".github/images/claude-video-card.png" alt="Video card and transcript summary in claude.ai"></td>
+<td width="50%"><b>A TikTok, with frames</b><br><i>"Summarise this TikTok"</i><br><img src=".github/images/claude-tiktok-frames.png" alt="TikTok video card and frame gallery in claude.ai"></td>
 </tr>
 <tr>
-<td><b>Frames from a talk with slides</b><br><i>"Show me what's on screen at 0:40, 3:20 and 5:45"</i><br><img src="docs/images/claude-frames-slides.png" alt="Frame gallery of slides in claude.ai"></td>
-<td><b>Frames on request</b><br><i>"Show me the elephants in this video"</i><br><img src="docs/images/claude-frames-zoo.png" alt="Frame gallery from Me at the zoo in claude.ai"></td>
+<td><b>Frames from a talk with slides</b><br><i>"Show me what's on screen at 0:40, 3:20 and 5:45"</i><br><img src=".github/images/claude-frames-slides.png" alt="Frame gallery of slides in claude.ai"></td>
+<td><b>Frames on request</b><br><i>"Show me the elephants in this video"</i><br><img src=".github/images/claude-frames-zoo.png" alt="Frame gallery from Me at the zoo in claude.ai"></td>
 </tr>
 <tr>
-<td><b>Name the song</b><br><i>"What song is playing in this video?"</i><br><img src="docs/images/claude-identify-music.png" alt="Music card with Spotify and Apple Music links in claude.ai"></td>
-<td><b>Every song in a mix</b><br><i>"List every song in this mix"</i><br><img src="docs/images/claude-music-full-scan.png" alt="Full-scan music card listing tracks with timestamps in claude.ai"></td>
+<td><b>Name the song</b><br><i>"What song is playing in this video?"</i><br><img src=".github/images/claude-identify-music.png" alt="Music card with Spotify and Apple Music links in claude.ai"></td>
+<td><b>Every song in a mix</b><br><i>"List every song in this mix"</i><br><img src=".github/images/claude-music-full-scan.png" alt="Full-scan music card listing tracks with timestamps in claude.ai"></td>
 </tr>
 <tr>
-<td><b>An Instagram reel</b><br><i>"What does this post say?"</i><br><img src="docs/images/claude-instagram.png" alt="Instagram reel card and summary in claude.ai"></td>
-<td><b>A Spotify link by name</b><br><i>"Give me a Spotify link for Bohemian Rhapsody by Queen"</i><br><img src="docs/images/claude-find-on-spotify.png" alt="Spotify search card in claude.ai"></td>
+<td><b>An Instagram reel</b><br><i>"What does this post say?"</i><br><img src=".github/images/claude-instagram.png" alt="Instagram reel card and summary in claude.ai"></td>
+<td><b>A Spotify link by name</b><br><i>"Give me a Spotify link for Bohemian Rhapsody by Queen"</i><br><img src=".github/images/claude-find-on-spotify.png" alt="Spotify search card in claude.ai"></td>
 </tr>
 <tr>
-<td><b>A channel's most popular videos</b><br><i>"What are the 5 most popular videos on NASA's YouTube channel?"</i><br><img src="docs/images/claude-list-videos.png" alt="List of NASA's most viewed videos in claude.ai"></td>
-<td><b>Recent uploads on a topic</b><br><i>"Find YouTube videos uploaded this month about the Artemis programme"</i><br><img src="docs/images/claude-search-videos.png" alt="Table of recent Artemis videos in claude.ai"></td>
+<td><b>A channel's most popular videos</b><br><i>"What are the 5 most popular videos on NASA's YouTube channel?"</i><br><img src=".github/images/claude-list-videos.png" alt="List of NASA's most viewed videos in claude.ai"></td>
+<td><b>Recent uploads on a topic</b><br><i>"Find YouTube videos uploaded this month about the Artemis programme"</i><br><img src=".github/images/claude-search-videos.png" alt="Table of recent Artemis videos in claude.ai"></td>
 </tr>
 </table>
 
@@ -79,16 +77,16 @@ In claude.ai, each prompt was asked in a new chat:
 
 <table>
 <tr>
-<td width="50%"><b>Video card</b> (Codex)<br><img src="docs/images/codex-video-card.png" alt="Video card in the Codex app"></td>
-<td width="50%"><b>Music card</b> (Codex)<br><img src="docs/images/codex-identify-music.png" alt="Music card in the Codex app"></td>
+<td width="50%"><b>Video card</b> (Codex)<br><img src=".github/images/codex-video-card.png" alt="Video card in the Codex app"></td>
+<td width="50%"><b>Music card</b> (Codex)<br><img src=".github/images/codex-identify-music.png" alt="Music card in the Codex app"></td>
 </tr>
 <tr>
-<td><b>Frames from slides</b> (Codex)<br><img src="docs/images/codex-frames-slides.png" alt="Frame gallery of slides in the Codex app"></td>
-<td><b>Frames on request</b> (Codex)<br><img src="docs/images/codex-frames-zoo.png" alt="A frame from Me at the zoo in the Codex app"></td>
+<td><b>Frames from slides</b> (Codex)<br><img src=".github/images/codex-frames-slides.png" alt="Frame gallery of slides in the Codex app"></td>
+<td><b>Frames on request</b> (Codex)<br><img src=".github/images/codex-frames-zoo.png" alt="A frame from Me at the zoo in the Codex app"></td>
 </tr>
 <tr>
-<td><b><code>find_on_screen</code> with no match</b> (Codex): evenly spaced frames instead<br><img src="docs/images/codex-find-on-screen-fallback.png" alt="find_on_screen fallback frames in the Codex app"></td>
-<td><b>Claude Code</b><br><i>"Transcribe … and list the key points"</i><br><img src="docs/images/claude-code-transcript.png" alt="Transcript and key points in Claude Code"></td>
+<td><b><code>find_on_screen</code> with no match</b> (Codex): evenly spaced frames instead<br><img src=".github/images/codex-find-on-screen-fallback.png" alt="find_on_screen fallback frames in the Codex app"></td>
+<td><b>Claude Code</b><br><i>"Transcribe … and list the key points"</i><br><img src=".github/images/claude-code-transcript.png" alt="Transcript and key points in Claude Code"></td>
 </tr>
 </table>
 </details>
@@ -221,9 +219,9 @@ Optional platform sessions use one Netscape export for YouTube, Instagram, BBC, 
 
 Shared mode requires a tenant GUID and `CACHE_POLICY=private`. Confirm mandatory enterprise application assignments first. Every authorised user including assigned guests can exercise the dedicated sessions. Entra controls membership. No second user list is required. Transcript caches and job results stay private to each caller.
 
-Only the matching platform's cookies enter each extractor. YouTube starts anonymously and shared video fallback requires public evidence. Shared Instagram, BBC and ITV requests try anonymously first. TikTok retains session-first extraction when available. Scheduled and deployment smoke checks stay anonymous. See [B5 safeguards and staging procedure](docs/release-1-b5.md) for domain boundaries, custom Docker requirements and limitations.
+Only the matching platform's cookies enter each extractor. YouTube starts anonymously and shared video fallback requires public evidence. Shared Instagram, BBC and ITV requests try anonymously first. TikTok retains session-first extraction when available. Scheduled and deployment smoke checks stay anonymous.
 
-**Upgrade notice.** Existing mounts default to anonymous until you select a policy. Enabling sharing changes authenticated cache keys. Existing records remain on disk until expiry. Expect cold misses and possible new provider charges. Review [Release 1 operations](docs/release-1-operations.md) before updating a running installation.
+**Upgrade notice.** Existing mounts default to anonymous until you select a policy. Enabling sharing changes authenticated cache keys. Existing records remain on disk until expiry. Expect cold misses and possible new provider charges. Back up state and drain requests before updating a running installation.
 
 ### 5. Start
 
@@ -240,11 +238,11 @@ Compose stores sign-in state and caches under the logical volume `reelsense-data
 
 On Windows you can also use the scripts instead of Compose: `build.bat`, then `run.bat`, and `tunnel.bat` for the Cloudflare Tunnel (option A; it reads `CLOUDFLARE_TUNNEL_TOKEN` from `.env` and runs cloudflared in its own container). Use a local Windows checkout with PowerShell 5.1, curl.exe and Docker Desktop in Linux container mode. `deploy.bat` pulls, builds and restarts in one step; `update.bat` refreshes yt-dlp. The scripts' container is called `reelsense-server`, and its data lives in the volume `transcribe-mcp-data` (named before the rename; keep it).
 
-Windows installations can [migrate staging first](docs/release-1-networks.md) to `reelsense-staging` and later move production to `reelsense-prod`. The existing tunnel keeps `reelsense` and its other memberships. Keep both Cloudflare service URLs unchanged. Migration uses the running application image and requires no tunnel restart. Existing shared installations keep their bridge during normal upgrades unless an explicit network selection needs migration. Fresh applications default to dedicated bridges. Use `tunnel.bat` only for a separately authorised connector replacement. Keep the standalone Compose project separate.
+Windows installations can migrate staging first to `reelsense-staging` and later move production to `reelsense-prod`. The existing tunnel keeps `reelsense` and its other memberships. Keep both Cloudflare service URLs unchanged. Migration uses the running application image and requires no tunnel restart. Existing shared installations keep their bridge during normal upgrades unless an explicit network selection needs migration. Fresh applications default to dedicated bridges. Use `tunnel.bat` only for a separately authorised connector replacement. Keep the standalone Compose project separate.
 
 The Windows launchers use `release.ps1` to validate the environment and resource limits, check the candidate offline and create its container before stopping the old one. They capture the actual image ID, keep a unique recovery tag and restart the original container on failed cutover. Deploy checks a public YouTube fixture after health by default. Set `DEPLOY_SMOKE=0` to skip that check if anonymous extraction is unavailable. Update always checks extraction. A failed check triggers rollback. The first installation has no previous service to restore. For staging use `build.bat auth` and `run.bat auth` with `.env.auth` on port 8011. Keep staging credentials and volume separate. Do not run competing deployments.
 
-Use `DEPLOYMENT_ENV=production` in .env and `DEPLOYMENT_ENV=staging` in .env.auth. Windows infers these values when omitted and rejects mismatches. Edit the file beside the scripts. For configuration-only staging changes, run `run.bat auth` there to recreate the staging container using its existing tagged image and volume. Check the absolute path, checkout and image commits in the output. See the [operator checks](docs/release-1-operations.md#final-staging-retest).
+Use `DEPLOYMENT_ENV=production` in .env and `DEPLOYMENT_ENV=staging` in .env.auth. Windows infers these values when omitted and rejects mismatches. Edit the file beside the scripts. For configuration-only staging changes, run `run.bat auth` there to recreate the staging container using its existing tagged image and volume. Check the absolute path, checkout and image commits in the output.
 
 ### 6. Connect
 
@@ -261,10 +259,10 @@ Then try: *"Transcribe https://www.youtube.com/watch?v=… and summarise it."* I
 
 ## Keep it running
 
-- **Update ReelSense.** Back up state, drain requests and select an approved revision. Follow the [deployment and recovery checklist](docs/release-1-operations.md) for your launch method. Replacing a managed image with a stock build can remove operator extensions.
-- **Review yt-dlp regularly.** A repeated extraction failure can indicate a platform change or expired session. The Windows `update.bat` performs a live production replacement. It has no idle reservation and may change companion packages. Do not schedule it as a substitute for a site-managed updater. See [extractor promotion](docs/release-1-operations.md#extractor-approval-and-promotion) for candidate review and Compose differences.
+- **Update ReelSense.** Back up state, drain requests and select an approved revision. Replacing a managed image with a stock build can remove operator extensions.
+- **Review yt-dlp regularly.** A repeated extraction failure can indicate a platform change or expired session. The Windows `update.bat` performs a live production replacement. It has no idle reservation and may change companion packages. Do not schedule it as a substitute for a site-managed updater.
 - **Read the log** with `docker compose logs -f reelsense` or `docker logs -f reelsense-server`. Transcription and music log job IDs, caller pseudonyms, platform categories and elapsed time. Check the cookies warnings if extraction needs a fresh session.
-- **Extractor versions.** Normal builds prefer local `extractor.approved.lock` over `extractor.lock`. Keep the override and its prior version across branch changes. For the 1.6.0 qualified extractor set see the [reference manifest](docs/extractor-review/2026-12-22.qualified.txt). Later approved installations may have advanced. Do not replace a newer lock with the release reference.
+- **Extractor versions.** Normal builds prefer local `extractor.approved.lock` over `extractor.lock`. Keep the override and its prior version across branch changes. For the 1.6.0 qualified extractor set see the [reference manifest](https://github.com/maagicx/ReelSense/blob/v1.6.0/docs/extractor-review/2026-12-22.qualified.txt). Later approved installations may have advanced. Do not replace a newer lock with the release reference.
 - **Users.** Apply the access policy for your selected provider. For Compose, recreate the service after changing environment settings. Review access to any shared credentials at the same time.
 - **Python dependencies** are locked to exact versions in `requirements.txt`, so a rebuild installs what was tested. To update them, edit `requirements.in` if needed, run `./lock.sh`, then rebuild and test. Deno and cloudflared are pinned too: change the tag in the `Dockerfile`, `release.ps1` or `docker-compose.yml`.
 - **The host port** (8010) is published to this machine only, for Tailscale Funnel, a local proxy or a health check. The Cloudflare Tunnel doesn't need it. If a reverse proxy on another machine has to reach the server, set `HOST_BIND=0.0.0.0` in `.env` (Compose).
@@ -287,7 +285,7 @@ Transcription and visual search report `cache_hit` for transcript reuse, `transc
 
 `FRAME_DOWNLOAD_MAX_MB` limits the whole-video fallback when direct frame reads fail. The effective ceiling is the smaller of this setting and `DOWNLOAD_MAX_MB` (512 MiB by default). The default stays at 50 MiB to preserve existing resource budgets. A 256 MiB override can accommodate longer videos when the host has sufficient headroom. Two such downloads can occupy 512 MiB of the 2 GiB scratch volume before fragments, audio, conversion and other workloads. Prefer a smaller known-fit format. Unknown sizes remain subject to transfer and completed-file checks. A missing file alone cannot establish oversize.
 
-Compose and Windows scripts read the resource defaults from [.env.example](.env.example). Two active tool calls and ten waiting calls are allowed by default, with four outstanding per caller. Overflow returns a busy error before quota use. Polling and help remain available. `MAX_WAIT_S` controls when a transcript returns a job ID. `JOB_TIMEOUT_S` limits processing cooperatively after admission. `DOWNLOAD_TIMEOUT_S` applies to download progress. Blocking extractors may overrun these deadlines. Docker scratch is a 2 GB tmpfs charged against the 6 GB memory budget. Two simultaneous 512 MiB source files alone consume 1 GiB of scratch. See the [memory budget and load test](docs/release-1-operations.md#memory-budget-and-load-test) before choosing limits.
+Compose and Windows scripts read the resource defaults from [.env.example](.env.example). Two active tool calls and ten waiting calls are allowed by default, with four outstanding per caller. Overflow returns a busy error before quota use. Polling and help remain available. `MAX_WAIT_S` controls when a transcript returns a job ID. `JOB_TIMEOUT_S` limits processing cooperatively after admission. `DOWNLOAD_TIMEOUT_S` applies to download progress. Blocking extractors may overrun these deadlines. Docker scratch is a 2 GB tmpfs charged against the 6 GB memory budget. Two simultaneous 512 MiB source files alone consume 1 GiB of scratch.
 
 Per-user hourly caps, the longest video allowed and a monthly AudD cap are all set in `.env`. Deepgram and AudD charge per use, so check their pricing before you open the server to other people.
 

@@ -17,3 +17,10 @@ Thumbs.db
 
 cookies.auth.txt
 extractor.approved.lock*
+
+# Working documents stay local. Only these Markdown files are published.
+/docs/
+*.md
+!/README.md
+!/SECURITY.md
+!/THIRD_PARTY_NOTICES.md
