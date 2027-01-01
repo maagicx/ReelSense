@@ -206,6 +206,18 @@ function Test-GuardImage($id) {
     return ($version -ceq 'v1')
 }
 
+# A supervised updater marks its service. Its own procedure is the only safe replacement.
+function Test-Managed($container, $imageId) {
+    foreach ($labels in @((Invoke-Engine container inspect --format '{{json .Config.Labels}}' $container | ConvertFrom-Json),
+                          (Invoke-Engine image inspect --format '{{json .Config.Labels}}' $imageId | ConvertFrom-Json))) {
+        if (!$labels) { continue }
+        foreach ($key in $labels.PSObject.Properties.Name) {
+            if ($key -cin @('reelsense.weekly','reelsense.managed')) { return $true }
+        }
+    }
+    return $false
+}
+
 function Start-Release {
     $moving = $Mode -in @('Migrate','RestoreShared')
     if ($moving -and ([bool]$Production -eq [bool]$Auth)) {
@@ -252,6 +264,7 @@ function Start-Release {
         $old = Invoke-Engine container inspect --format '{{.Id}}' $oldName
         $previous = Invoke-Engine container inspect --format '{{.Image}}' $old
         if ((Get-ImageId $previous) -ne $previous) { throw 'Recovery image unavailable.' }
+        if (Test-Managed $old $previous) { throw 'This service is managed by a supervised updater. Use its deployment procedure.' }
         $previousGuarded = Test-GuardImage $previous
         $wasRunning = (Invoke-Engine container inspect --format '{{.State.Running}}' $old) -eq 'true'
         $mounts = Invoke-Engine container inspect --format '{{json .Mounts}}' $old | ConvertFrom-Json

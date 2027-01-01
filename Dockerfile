@@ -26,12 +26,12 @@ RUN if [ "$YTDLP_BUILD" = 0 ]; then \
         pip install --no-cache-dir -c requirements.txt --pre "yt-dlp[default,curl-cffi]"; \
     fi && pip check && pip freeze > /app/resolved.txt
 
-COPY build_info.py telemetry.py preflight.py server.py access.py admission.py cache_maintenance.py media.py deepgram.py consent_page.py signin.py pipeline.py transcript_cache.py on_screen.py embeddings.py ./
+COPY build_info.py telemetry.py preflight.py server.py access.py admission.py idle_gate.py cache_maintenance.py media.py deepgram.py consent_page.py signin.py pipeline.py transcript_cache.py on_screen.py embeddings.py ./
 COPY music_id/ ./music_id/
 COPY static/ ./static/
 COPY entrypoint.sh /entrypoint.sh
 COPY storage-init.sh cookie_store.py egress_guard.py ./
-LABEL reelsense.egress="v1"
+LABEL reelsense.egress="v1" reelsense.idle="v1"
 COPY smoke.sh ./
 RUN --network=none --mount=type=bind,source=.,target=/check \
     cd /check && python -m unittest discover tests
@@ -40,8 +40,8 @@ RUN --network=none --mount=type=bind,source=.,target=/check \
 ARG GIT_SHA
 RUN --network=none python build_info.py
 
-# OAuth client registrations and encrypted session tokens live here; run.bat mounts a
-# named volume so rebuilds and update.bat don't sign everyone out.
+# OAuth client registrations and encrypted session tokens live here; the launchers mount a
+# named volume so rebuilds and extractor refreshes don't sign everyone out.
 ENV PYTHONUNBUFFERED=1 FASTMCP_HOME=/data
 RUN mkdir -p /data && chown app:app /data
 EXPOSE 8010

@@ -6,13 +6,20 @@ import unittest
 
 class NetworkLaunchers(unittest.TestCase):
     def test_shared_launcher(self):
-        for file, mode in [("run.bat", "Run"), ("deploy.bat", "Deploy"),
-                           ("update.bat", "Update"), ("tunnel.bat", "Tunnel")]:
-            script = Path(file).read_text()
-            self.assertIn("release.ps1 -Mode " + mode, script)
-            self.assertNotRegex(script, r"docker (network|rm|create|run) ")
-            self.assertNotIn("RestoreShared", script)
-        self.assertNotIn("TOKEN", Path("tunnel.bat").read_text())
+        # One Windows entry point. Wrapper scripts could bypass its checks.
+        self.assertEqual(list(Path(".").glob("*.bat")) + list(Path(".").glob("*.cmd")), [])
+        launcher = Path("release.ps1").read_text()
+        for mode in ("Run", "Update", "Deploy", "Migrate", "RestoreShared", "Tunnel"):
+            self.assertIn("'" + mode + "'", launcher.splitlines()[1])
+
+    def test_supervised_service_is_refused(self):
+        launcher = Path("release.ps1").read_text()
+        check = launcher.index("if (Test-Managed $old $previous) { throw")
+        for step in ("Invoke-Engine tag $previous", "docker @build", "Invoke-Engine @create",
+                     "Invoke-Engine stop $old", "Invoke-Engine rename $old"):
+            self.assertGreater(launcher.index(step), check)
+        self.assertIn("'reelsense.weekly','reelsense.managed'", launcher)
+        self.assertNotRegex(launcher, r"(?i)\[switch\]\$(Force|AllowManaged)")
 
     def test_compose_project_stays_independent(self):
         compose = Path("docker-compose.yml").read_text()

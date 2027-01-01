@@ -127,7 +127,7 @@ There's no router setup, your home IP stays hidden, and HTTPS is automatic. Clou
 1. In the [Cloudflare dashboard](https://dash.cloudflare.com), **add your domain** on the Free plan, then change the nameservers at your registrar to the two Cloudflare shows. Wait until the domain shows as *Active*.
 2. Open **Zero Trust → Networks → Tunnels → Create a tunnel**, choose **Cloudflared** and name it `reelsense`.
 3. On the install page, choose **Docker** and copy the long token after `--token`. Put it in `.env` as `CLOUDFLARE_TUNNEL_TOKEN=`. You don't need to run the command shown: Docker Compose starts the connector in step 5.
-4. Add a **public hostname** (newer dashboards call it *Published application route*): subdomain `mcp`, your domain, service type **HTTP**, URL **`reelsense:8010`**. With the Windows `.bat` scripts and `tunnel.bat`, use **`reelsense-server:8010`** instead.
+4. Add a **public hostname** (newer dashboards call it *Published application route*): subdomain `mcp`, your domain, service type **HTTP**, URL **`reelsense:8010`**. With the Windows launcher `release.ps1`, use **`reelsense-server:8010`** instead.
 5. In `.env`, set `PUBLIC_URL=https://mcp.example.com` and `ALLOWED_HOSTS=mcp.example.com`, using your hostname.
 
 Optional: in the Cloudflare dashboard, add a rate-limit rule for the hostname (Security → WAF), e.g. 60 requests a minute per IP.
@@ -209,7 +209,7 @@ Set the rest of the required values:
 
 If a required value is missing, the server refuses to start and its log names the value.
 
-Optional platform sessions use one Netscape export for YouTube, Instagram, BBC, ITV and TikTok. Use dedicated non-personal accounts. Production reads `cookies.txt` beside run.bat. Staging reads only `cookies.auth.txt`. Compose reads `cookies/cookies.txt`. A missing file leaves extraction anonymous. Recreate the container after a policy change or rotation.
+Optional platform sessions use one Netscape export for YouTube, Instagram, BBC, ITV and TikTok. Use dedicated non-personal accounts. Production reads `cookies.txt` beside `release.ps1`. Staging reads only `cookies.auth.txt`. Compose reads `cookies/cookies.txt`. A missing file leaves extraction anonymous. Recreate the container after a policy change or rotation.
 
 | Mode | COOKIE_SHARED | COOKIE_OWNER_ID |
 |---|---|---|
@@ -236,13 +236,24 @@ The first build takes a few minutes. Then check:
 
 Compose stores sign-in state and caches under the logical volume `reelsense-data`. Its Docker name normally includes the project prefix. Preserve the actual volume, signing material and provider configuration together.
 
-On Windows you can also use the scripts instead of Compose: `build.bat`, then `run.bat`, and `tunnel.bat` for the Cloudflare Tunnel (option A; it reads `CLOUDFLARE_TUNNEL_TOKEN` from `.env` and runs cloudflared in its own container). Use a local Windows checkout with PowerShell 5.1, curl.exe and Docker Desktop in Linux container mode. `deploy.bat` pulls, builds and restarts in one step; `update.bat` refreshes yt-dlp. The scripts' container is called `reelsense-server`, and its data lives in the volume `transcribe-mcp-data` (named before the rename; keep it).
+On Windows you can also use the launcher `release.ps1` instead of Compose. Use a local Windows checkout with PowerShell 5.1, curl.exe and Docker Desktop in Linux container mode, and run it from the checkout:
 
-Windows installations can migrate staging first to `reelsense-staging` and later move production to `reelsense-prod`. The existing tunnel keeps `reelsense` and its other memberships. Keep both Cloudflare service URLs unchanged. Migration uses the running application image and requires no tunnel restart. Existing shared installations keep their bridge during normal upgrades unless an explicit network selection needs migration. Fresh applications default to dedicated bridges. Use `tunnel.bat` only for a separately authorised connector replacement. Keep the standalone Compose project separate.
+```powershell
+powershell.exe -NoProfile -File .\release.ps1 -Mode Deploy   # build this checkout and start or replace the service
+powershell.exe -NoProfile -File .\release.ps1 -Mode Run      # recreate the container from the existing image
+powershell.exe -NoProfile -File .\release.ps1 -Mode Update   # rebuild with the newest yt-dlp
+powershell.exe -NoProfile -File .\release.ps1 -Mode Tunnel   # Cloudflare Tunnel in its own container
+```
 
-The Windows launchers use `release.ps1` to validate the environment and resource limits, check the candidate offline and create its container before stopping the old one. They capture the actual image ID, keep a unique recovery tag and restart the original container on failed cutover. Deploy checks a public YouTube fixture after health by default. Set `DEPLOY_SMOKE=0` to skip that check if anonymous extraction is unavailable. Update always checks extraction. A failed check triggers rollback. The first installation has no previous service to restore. For staging use `build.bat auth` and `run.bat auth` with `.env.auth` on port 8011. Keep staging credentials and volume separate. Do not run competing deployments.
+Deploy builds the revision that is checked out, so pull or select the revision first. Tunnel is option A above and reads `CLOUDFLARE_TUNNEL_TOKEN` from `.env`. The launcher's container is called `reelsense-server`, and its data lives in the volume `transcribe-mcp-data` (named before the rename; keep it).
 
-Use `DEPLOYMENT_ENV=production` in .env and `DEPLOYMENT_ENV=staging` in .env.auth. Windows infers these values when omitted and rejects mismatches. Edit the file beside the scripts. For configuration-only staging changes, run `run.bat auth` there to recreate the staging container using its existing tagged image and volume. Check the absolute path, checkout and image commits in the output.
+Windows installations can migrate staging first to `reelsense-staging` and later move production to `reelsense-prod`. The existing tunnel keeps `reelsense` and its other memberships. Keep both Cloudflare service URLs unchanged. Migration uses the running application image and requires no tunnel restart. Existing shared installations keep their bridge during normal upgrades unless an explicit network selection needs migration. Fresh applications default to dedicated bridges. Use `-Mode Tunnel` only for a separately authorised connector replacement. Keep the standalone Compose project separate.
+
+The launcher validates the environment and resource limits, checks the candidate offline and creates its container before stopping the old one. It captures the actual image ID, keeps a unique recovery tag and restarts the original container on failed cutover. Deploy checks a public YouTube fixture after health by default. Set `DEPLOY_SMOKE=0` to skip that check if anonymous extraction is unavailable. Update always checks extraction. A failed check triggers rollback. The first installation has no previous service to restore. For staging add `-Auth`, which uses `.env.auth` on port 8011. Keep staging credentials and volume separate. Do not run competing deployments.
+
+The launcher refuses a service that a site-managed updater has marked as its own. Use that updater's procedure there.
+
+Use `DEPLOYMENT_ENV=production` in .env and `DEPLOYMENT_ENV=staging` in .env.auth. Windows infers these values when omitted and rejects mismatches. Edit the file beside the launcher. For configuration-only staging changes, run `-Mode Run -Auth` there to recreate the staging container using its existing tagged image and volume. Check the absolute path, checkout and image commits in the output.
 
 ### 6. Connect
 
@@ -259,8 +270,8 @@ Then try: *"Transcribe https://www.youtube.com/watch?v=… and summarise it."* I
 
 ## Keep it running
 
-- **Update ReelSense.** Back up state, drain requests and select an approved revision. Replacing a managed image with a stock build can remove operator extensions.
-- **Review yt-dlp regularly.** A repeated extraction failure can indicate a platform change or expired session. The Windows `update.bat` performs a live production replacement. It has no idle reservation and may change companion packages. Do not schedule it as a substitute for a site-managed updater.
+- **Update ReelSense.** Back up state, drain requests and select an approved revision. Replacing a managed image with a stock build can remove operator extensions. To replace the container without interrupting anyone, ask the server first: `docker exec -u app <container> python -I -S /app/idle_gate.py reserve` answers `idle` and refuses new work for 90 seconds, or answers `defer` while anything is running or queued.
+- **Review yt-dlp regularly.** A repeated extraction failure can indicate a platform change or expired session. The Windows `-Mode Update` performs a live production replacement. It does not wait for running work and may change companion packages. Do not schedule it as a substitute for a site-managed updater.
 - **Read the log** with `docker compose logs -f reelsense` or `docker logs -f reelsense-server`. Transcription and music log job IDs, caller pseudonyms, platform categories and elapsed time. Check the cookies warnings if extraction needs a fresh session.
 - **Extractor versions.** Normal builds prefer local `extractor.approved.lock` over `extractor.lock`. Keep the override and its prior version across branch changes. For the 1.6.0 qualified extractor set see the [reference manifest](https://github.com/maagicx/ReelSense/blob/v1.6.0/docs/extractor-review/2026-12-22.qualified.txt). Later approved installations may have advanced. Do not replace a newer lock with the release reference.
 - **Users.** Apply the access policy for your selected provider. For Compose, recreate the service after changing environment settings. Review access to any shared credentials at the same time.

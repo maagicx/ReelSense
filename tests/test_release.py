@@ -25,8 +25,6 @@ class Limits(unittest.TestCase):
                 guard({})
 
     def test_launchers(self):
-        for script in ("run.bat", "update.bat"):
-            self.assertIn("release.ps1", Path(script).read_text())
         for key in ("RS_CPUS", "RS_MEMORY", "RS_PIDS", "RS_SCRATCH"):
             for file in ("release.ps1", "docker-compose.yml", ".env.example"):
                 self.assertIn(key, Path(file).read_text())
@@ -177,12 +175,9 @@ class Deployment(unittest.TestCase):
         self.assertTrue(all("==" in line for line in Path("extractor.lock").read_text().splitlines()))
 
     def test_branch_and_data(self):
-        for file in ("build.bat", "deploy.bat", "run.bat", "update.bat"):
-            script = Path(file).read_text()
-            self.assertNotIn(" main", script)
-            self.assertNotIn("volume rm", script)
-        self.assertIn("refs/heads/%%b", Path("deploy.bat").read_text())
         script = Path("release.ps1").read_text()
+        self.assertNotIn("volume rm", script)
+        self.assertNotRegex(script, r"git (pull|fetch|checkout|reset)")
         self.assertIn("'transcribe-mcp-data'", script)
         self.assertIn("'transcribe-mcp-auth-data'", script)
         self.assertIn("${volume}:/data", script)

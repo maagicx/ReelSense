@@ -53,6 +53,7 @@ import cache_maintenance
 import consent_page
 import deepgram
 import embeddings
+import idle_gate
 import media
 import music_id
 import on_screen
@@ -1555,7 +1556,7 @@ async def home(_: Request) -> HTMLResponse:
 
 
 def build_app():
-    # Plus the names a tunnel container on the same Docker network may use (README, tunnel.bat).
+    # Plus the names a tunnel container on the same Docker network may use (README, release.ps1).
     hosts = ALLOWED_HOSTS + ["localhost", "127.0.0.1", "host.docker.internal",
                              "reelsense-server", "reelsense-server-auth", "reelsense"]
     return mcp.http_app(path="/mcp", stateless_http=True, allowed_hosts=hosts)
@@ -1565,6 +1566,7 @@ if __name__ == "__main__":
     log.info(f"transcribe-mcp on :{PORT} url={PUBLIC_URL} auth={signin.PROVIDER} "
              f"allowlist={'on' if signin.gate_on() else 'off'} model={deepgram.MODEL} "
              f"yt-dlp={yt_dlp.version.__version__}")
+    idle_gate.install(QUEUE, JOBS)
     stop = threading.Event()
     maintenance = threading.Thread(target=cache_maintenance.run, args=(stop,),
                                    name="cache-expiry", daemon=True)

@@ -1,8 +1,8 @@
 #!/bin/sh
-# Functional check of a freshly built image, run by update.bat after /healthz passes:
+# Functional check of a freshly built image, run by release.ps1 after /healthz passes:
 # can yt-dlp still resolve real videos to downloadable formats? A nightly that starts
 # fine but can't extract (the usual way a bad one fails) makes this exit non-zero,
-# and update.bat rolls back. Proves yt-dlp works, not that it is safe.
+# and the launcher rolls back. Proves yt-dlp works, not that it is safe.
 #
 #   docker exec -u app -e HOME=/home/app reelsense-server sh /app/smoke.sh [url ...]
 #
